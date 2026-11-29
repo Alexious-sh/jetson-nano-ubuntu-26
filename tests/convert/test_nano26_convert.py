@@ -316,6 +316,44 @@ def kernel_download_test(tmp, root, source, kernel):
            and not os.listdir(folder), error)
 
 
+def download_retry_test():
+    """download() retries a reset or stalled connection, and does not retry a
+    SHA-256 mismatch or a refusal; no network, no waiting."""
+    import types
+    import urllib.error
+    mod = load_tool()
+    waits = []
+    mod.time = types.SimpleNamespace(sleep=waits.append)
+
+    def attempts(errors):
+        """download() against a _download_once that raises errors in turn, then succeeds."""
+        calls = []
+
+        def once(url, dest, sha256):
+            calls.append(url)
+            if len(calls) <= len(errors):
+                raise errors[len(calls) - 1]
+        mod._download_once = once
+        del waits[:]
+        with contextlib.redirect_stdout(io.StringIO()):
+            try:
+                mod.download('https://example.invalid/p.deb', os.devnull + '-nano26-test', '0' * 64)
+                error = None
+            except Exception as e:  # reported by the caller
+                error = e
+        return len(calls), error
+
+    n, error = attempts([ConnectionResetError(104, 'Connection reset by peer'),
+                         urllib.error.URLError(ConnectionResetError(104, 'Connection reset by peer'))])
+    report('download retried after resets', n == 3 and error is None and len(waits) == 2, (n, error))
+    n, error = attempts([OSError('timed out')] * mod.DOWNLOAD_TRIES)
+    report('download gives up after its tries', n == mod.DOWNLOAD_TRIES and isinstance(error, OSError), (n, error))
+    n, error = attempts([mod.Failed('https://example.invalid/p.deb does not match its pinned SHA-256')])
+    report('SHA-256 mismatch not retried', n == 1 and isinstance(error, mod.Failed), (n, error))
+    n, error = attempts([urllib.error.HTTPError('https://example.invalid/p.deb', 403, 'Forbidden', {}, None)])
+    report('HTTP 403 not retried', n == 1 and isinstance(error, urllib.error.HTTPError), (n, error))
+
+
 def load_file(path, name):
     spec = importlib.util.spec_from_file_location(name, path)
     module = importlib.util.module_from_spec(spec)
@@ -550,6 +588,7 @@ def main():
                                                    '--kernel', k_old), 1,
                ['Image is not a 5.10.216-tegra arm64 kernel', 'no modules for 5.10.216-tegra'])
         kernel_download_test(tmp, root, source, kernel)
+        download_retry_test()
 
         # failures from the Nano's side, each in a copy of the stand-in
         def variant(label, change, code, present):

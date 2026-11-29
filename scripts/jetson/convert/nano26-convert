@@ -1137,12 +1137,12 @@ def wait_for(node, seconds=20):
     raise Failed('%s did not appear' % node)
 
 
-def download(url, dest, sha256):
+def _download_once(url, dest, sha256):
     """Fetch url to dest over HTTPS and check its SHA-256."""
     tmp = dest + '.part'
     h = hashlib.sha256()
     req = urllib.request.Request(url, headers={'User-Agent': 'nano26-convert'})
-    with urllib.request.urlopen(req, timeout=60, context=ssl.create_default_context()) as r, open(tmp, 'wb') as f:
+    with urllib.request.urlopen(req, timeout=180, context=ssl.create_default_context()) as r, open(tmp, 'wb') as f:
         for block in iter(lambda: r.read(1 << 20), b''):
             h.update(block)
             f.write(block)
@@ -1151,6 +1151,33 @@ def download(url, dest, sha256):
         raise Failed('%s does not match its pinned SHA-256' % url)
     os.rename(tmp, dest)
     log.record('downloaded %s, sha256 %s' % (url, h.hexdigest()))
+
+
+DOWNLOAD_TRIES = 10
+
+
+def download(url, dest, sha256):
+    """_download_once() with retries: a server or the network resetting the
+    connection, or a stalled transfer, should not end the whole run. A file
+    that does not match its SHA-256, or a refusal (HTTP 4xx other than 429),
+    is not retried: another try would give the same answer."""
+    for attempt in range(1, DOWNLOAD_TRIES + 1):
+        try:
+            return _download_once(url, dest, sha256)
+        except Failed:
+            raise
+        except Exception as e:
+            try:
+                os.unlink(dest + '.part')
+            except OSError:
+                pass
+            refused = isinstance(e, urllib.error.HTTPError) and e.code < 500 and e.code != 429
+            if refused or attempt == DOWNLOAD_TRIES:
+                raise
+            wait = 15 * attempt
+            say('    download failed (%s), retry %d/%d in %d s: %s'
+                % (e, attempt, DOWNLOAD_TRIES - 1, wait, url))
+            time.sleep(wait)
 
 
 def ubuntu_base(app):
