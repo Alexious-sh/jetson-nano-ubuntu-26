@@ -50,6 +50,20 @@ under emulation. NVIDIA's builders and checks are replaced by stubs there,
 so it shows the flow (the real `apt` transaction, the settings, resuming
 after a failed step, the report, the clean-up) and none of NVIDIA's code.
 
+```bash
+sudo python3 tests/convert/test_release_image.py
+```
+
+As long, with xz and about 25 GB. `nano26-convert --release-image` builds a
+release image from the stand-in card, with Ubuntu's packages installed under
+emulation; the test checks that it holds no account, password, SSH key,
+machine ID, network profile or NVIDIA package, and its outputs (checksums,
+package manifest, audit, `.xz`). Then it runs the first start
+(`nano26-setup`) in its chroot, headless and then answered, and checks that
+stage 2 begins with NVIDIA's download. `test_nano26_convert.py` covers the
+release checks, that download against the stand-ins, and the audit with
+personal data planted.
+
 ## On the Nano: the probes
 
 | Folder | What it holds | Used by |

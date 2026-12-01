@@ -39,6 +39,7 @@ names.
 | `nano26-convert` | Runs on JetPack 4.6.6. Checks the board, downloads everything and builds the new card as an image file (or writes a second card). `--dry-run` shows the plan and writes nothing |
 | `nano26-first-boot` | The new card's first boot: grows the system to the whole card, installs Ubuntu's packages, creates your accounts |
 | `nano26-stage2`, `nano26-stage2.service` | The second boot: builds, installs and checks the GPU stack, then starts the desktop |
+| `nano26-setup`, `nano26-setup.service`, `nano26-gpu-setup` | A release image's first start: grows the card, makes SSH keys, asks for an account, Wi-Fi and NVIDIA's terms; `nano26-gpu-setup` starts the GPU stack later ([docs/RELEASE_IMAGE.md](../docs/RELEASE_IMAGE.md)) |
 
 [docs/CONVERTER.md](../docs/CONVERTER.md) describes each step, and
 [docs/SAFETY.md](../docs/SAFETY.md) what it writes and refuses.

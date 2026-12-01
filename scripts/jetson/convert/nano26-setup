@@ -1,0 +1,248 @@
+#!/bin/bash
+# nano26-setup: a release card's first start (docs/RELEASE_IMAGE.md).
+#
+# nano26-convert --release-image installs this as /usr/lib/nano26/setup and
+# nano26-first-boot enables nano26-setup.service, which runs it once, on the
+# HDMI screen (tty1), before the login prompt. In order:
+#   1. APP and its ext4 grown to the end of the card (the image is only as
+#      large as its contents), as nano26-first-boot does;
+#   2. new SSH host keys (and ssl-cert's snakeoil certificate, if installed):
+#      the image has none, so no two cards share them;
+#   3. questions on the screen: an account and its password, the hostname,
+#      the time zone and a Wi-Fi network (Ethernet needs none). With no
+#      answer to the first question for NANO26_SETUP_WAIT seconds (300), a
+#      headless start: the account nano with the password nano, expired so
+#      the first login must change it, and the GPU stack left for later;
+#   4. NVIDIA's terms: shown with their link. Accepted, stage 2 is enabled to
+#      build the GPU stack as that account and started; otherwise
+#      sudo nano26-gpu-setup does it later.
+# The account gets the reference card's groups. Passwords and Wi-Fi keys are not
+# written to the log (/var/log/nano26/setup.log). If a step fails, the screen
+# and the log say which, and the next start runs this again.
+# Outside systemd (a test in a chroot) it neither grows the card nor starts
+# stage 2, and reads its answers from standard input.
+set -u
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin LC_ALL=C.UTF-8 HOME=/root
+state=/var/lib/nano26
+log=/var/log/nano26/setup.log
+wait=${NANO26_SETUP_WAIT:-300}
+terms=https://docs.nvidia.com/jetson/jetpack/eula/index.html
+groups_wanted=(adm cdrom sudo dip plugdev video audio render input netdev)
+systemd=0
+[ -d /run/systemd/system ] && systemd=1
+mkdir -p /var/log/nano26
+
+say() {
+    printf '%s\n' "$*"
+    printf '%s %s\n' "$(date -u +%H:%M:%S)" "$*" >> "$log"
+}
+
+fail() {
+    say "FAILED: $*"
+    say 'The log is /var/log/nano26/setup.log. Restart the Nano to try again.'
+    say 'NANO26_SETUP=FAILED'
+    exit 1
+}
+
+# A command's output goes to the log, its line too: never pass a secret as an argument.
+run() {
+    printf '$ %s\n' "$*" >> "$log"
+    "$@" >> "$log" 2>&1
+}
+
+setting() { sed -n "s/^$1=//p" "$state/settings"; }
+
+set_setting() {  # KEY VALUE
+    { grep -v "^$1=" "$state/settings"; printf '%s=%s\n' "$1" "$2"; } > "$state/settings.new" \
+        && mv -f "$state/settings.new" "$state/settings"
+}
+
+# As nano26-first-boot's grow_root: APP ends the card, so it can grow up to
+# the backup GPT in the card's last 33 sectors.
+grow_root() {
+    local dev disk n start size total min p
+    dev=$(readlink -f "/sys/dev/block/$(mountpoint -d /)")
+    [ -f "$dev/partition" ] || fail "the root ($dev) is not a partition of the card"
+    disk=$(basename "$(dirname "$dev")")
+    n=$(cat "$dev/partition")
+    start=$(cat "$dev/start")
+    size=$(cat "$dev/size")
+    total=$(cat "/sys/block/$disk/size")
+    min=$(setting card-min)
+    [ $((total * 512)) -ge "${min:-0}" ] || fail "this card has $((total * 512 / 1000000000)) GB;" \
+        "Ubuntu 26.04 with the GPU stack needs one of $((min / 1000000000)) GB or more (a 32 GB card)"
+    for p in /sys/block/"$disk"/*/partition; do
+        [ "$(cat "${p%/partition}/start")" -le "$start" ] || fail "a partition follows the root on /dev/$disk"
+    done
+    if [ $((total - 34 - start - size)) -ge 2048 ]; then
+        say "growing the system to the whole card ($((total * 512 / 1000000000)) GB)"
+        run sfdisk --no-reread --no-tell-kernel -N "$n" "/dev/$disk" <<< ', +' || fail 'sfdisk'
+        run partx --update --nr "$n" "/dev/$disk" || fail 'partx'
+    fi
+    run resize2fs "/dev/${dev##*/}" || fail 'resize2fs'
+}
+
+# One answer, the first with a time limit: a start with no keyboard goes headless.
+first=1
+ask() {  # PROMPT DEFAULT -> $answer
+    local prompt=$1 default=${2:-}
+    [ -n "$default" ] && prompt="$prompt [$default]"
+    if (( first )); then
+        first=0
+        if ! read -r -t "$wait" -p "$prompt: " answer; then
+            answer=
+            return 1
+        fi
+    else
+        read -r -p "$prompt: " answer || answer=
+    fi
+    [ -n "$answer" ] || answer=$default
+    return 0
+}
+
+ask_secret() {  # PROMPT -> $secret
+    local again
+    while :; do
+        read -r -s -p "$1: " secret || secret=
+        echo
+        read -r -s -p 'Again: ' again || again=
+        echo
+        if [ -z "$secret" ]; then
+            echo 'It cannot be empty.'
+        elif [ "$secret" != "$again" ]; then
+            echo 'They differ; once more.'
+        else
+            return 0
+        fi
+    done
+}
+
+make_account() {  # USER PASSWORD
+    local have='' g
+    for g in "${groups_wanted[@]}"; do
+        getent group "$g" > /dev/null && have+=$g,
+    done
+    if ! id -u "$1" > /dev/null 2>&1; then
+        run useradd --create-home --shell /bin/bash --groups "${have%,}" "$1" || fail "useradd $1"
+    fi
+    printf '%s:%s\n' "$1" "$2" | chpasswd || fail "could not set $1's password"
+    printf '$ chpasswd (%s)\n' "$1" >> "$log"
+}
+
+# --- 1 and 2: the card and its keys.
+
+say 'nano26: first start'
+[ -f "$state/first-boot.done" ] || fail 'this card was not installed by nano26-convert --release-image'
+if (( systemd )); then
+    grow_root
+fi
+run ssh-keygen -A || fail 'could not make the SSH host keys'
+if [ -x /usr/sbin/make-ssl-cert ]; then
+    run make-ssl-cert generate-default-snakeoil --force-overwrite || say 'ssl-cert: no new certificate'
+fi
+if (( systemd )); then
+    run systemctl try-restart ssh.service
+fi
+
+# --- 3: the questions.
+
+say ''
+say 'Welcome. A few questions set this Nano up; Enter takes the value in brackets.'
+say "With no answer in $((wait / 60)) minutes it starts headless: account nano, password nano"
+say '(changed at the first login), Ethernet, and the GPU stack left for: sudo nano26-gpu-setup.'
+say ''
+headless=0
+user=
+while :; do
+    if ! ask 'Your account name (lower case, such as ada)'; then
+        headless=1
+        break
+    fi
+    user=$answer
+    if [[ ! $user =~ ^[a-z_][a-z0-9_-]{0,31}$ ]]; then
+        echo 'Lower-case letters, digits, - and _, starting with a letter.'
+    elif id -u "$user" > /dev/null 2>&1 && [ "$(id -u "$user")" -lt 1000 ]; then
+        echo "$user is a system account; another name."
+    else
+        break
+    fi
+done
+
+if (( headless )); then
+    say ''
+    say 'no answer: a headless start'
+    user=nano
+    make_account nano nano
+    run chage -d 0 nano || fail 'could not expire the password of nano'
+    accepted=0
+else
+    ask_secret "Password for $user"
+    make_account "$user" "$secret"
+    unset secret
+    say "account $user"
+
+    while ask 'Hostname' "$(cat /etc/hostname)"; do
+        [[ $answer =~ ^[A-Za-z0-9][A-Za-z0-9-]{0,62}$ ]] && break
+        echo 'Letters, digits and -, starting with a letter or digit.'
+    done
+    printf '%s\n' "$answer" > /etc/hostname
+    printf '127.0.0.1 localhost\n127.0.1.1 %s\n::1 localhost ip6-localhost ip6-loopback\n' "$answer" > /etc/hosts
+    (( systemd )) && run hostname "$answer"
+    say "hostname $answer"
+
+    while ask 'Time zone (such as Europe/Paris or America/New_York)' Etc/UTC; do
+        [[ $answer =~ ^[A-Za-z0-9_+-]+(/[A-Za-z0-9_+-]+)*$ ]] && [ -f "/usr/share/zoneinfo/$answer" ] && break
+        echo 'Not a time zone here; see ls /usr/share/zoneinfo.'
+    done
+    ln -sfn "/usr/share/zoneinfo/$answer" /etc/localtime
+    printf '%s\n' "$answer" > /etc/timezone
+    say "time zone $answer"
+
+    ask 'Wi-Fi network name (Enter to skip; Ethernet needs none)' ''
+    ssid=$answer
+    if [ -n "$ssid" ]; then
+        read -r -s -p "Password for $ssid (Enter if open): " psk || psk=
+        echo
+        if (( systemd )); then
+            run nmcli device wifi rescan
+            sleep 5
+            # nmcli's arguments are not logged: they hold the password.
+            if [ -n "$psk" ]; then
+                nmcli device wifi connect "$ssid" password "$psk" >> /dev/null 2>&1
+            else
+                nmcli device wifi connect "$ssid" >> /dev/null 2>&1
+            fi && say 'Wi-Fi connected' || say 'Wi-Fi did not connect; later: sudo nmtui'
+        fi
+        unset psk
+    fi
+
+    say ''
+    say 'The GPU stack: NVIDIA'"'"'s driver set, CUDA 11.4 and 12.6, cuDNN and TensorRT, and the'
+    say 'GPU desktop. They come from NVIDIA, downloaded to this Nano (a few GB) and set up'
+    say 'here in about 70 to 90 minutes, under NVIDIA'"'"'s terms:'
+    say "  $terms"
+    ask 'Type yes to accept them and start now; Enter to skip (later: sudo nano26-gpu-setup)' ''
+    accepted=0
+    [ "${answer,,}" = yes ] && accepted=1
+fi
+
+# --- 4: stage 2, or a note for later.
+
+set_setting owner "$user" || fail 'could not write the settings'
+if (( accepted )); then
+    set_setting nvidia-terms "accepted by $user $(date -u +%Y-%m-%dT%H:%M:%SZ)" || fail 'could not write the settings'
+    run systemctl enable nano26-stage2.service || fail 'could not enable stage 2'
+    say 'NVIDIA'"'"'s terms accepted: stage 2 starts now and restarts into the desktop when done.'
+else
+    install -d -m 0755 /etc/motd.d
+    printf 'The GPU stack and the desktop are not installed yet: sudo nano26-gpu-setup\n' \
+        > /etc/motd.d/nano26-gpu-setup
+    say 'The GPU stack is left for later: sudo nano26-gpu-setup'
+fi
+date -u +%Y-%m-%dT%H:%M:%SZ > "$state/setup.done"
+if (( systemd )); then
+    run systemctl disable nano26-setup.service
+    (( accepted )) && run systemctl --no-block start nano26-stage2.service
+fi
+say 'NANO26_SETUP=DONE'
+exit 0

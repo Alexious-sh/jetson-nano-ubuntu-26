@@ -37,7 +37,7 @@ live programs below.</sub>
 | To | Ubuntu 26.04.1 LTS with its own systemd, Linux 5.10.216, CUDA 11.4 and 12.6, TensorRT 8.2 and 8.5 |
 | Kernel work | [27 patches](patches/jp5/README.md) (35 files, 1,523 lines added), a device tree and a config fragment, found over 39 numbered trials on the board |
 | Safety | Only the microSD card changes. The boot firmware and eFuses are never written, and the hardware runs at JetPack 4's clocks and voltages. [Details](docs/SAFETY.md) |
-| Status | Works on one Nano. The converter ran end to end once (2026-10-22); the kernel it downloads is not published yet |
+| Status | Works on one Nano. A [ready-made image](#the-ready-made-image) went from a blank card to the desktop with every check passing (2026-12-01); the converter ran end to end once (2026-10-22) |
 
 ## Why
 
@@ -134,8 +134,10 @@ The longer answer, with how to check each point yourself, is in
   patch adds a number of its own.
 - **Every download is checked** against a signature or a pinned SHA-256,
   and comes from its publisher: Ubuntu, NVIDIA, and this repository for
-  the kernel, which you can also build yourself. Nothing of NVIDIA's is
-  redistributed here, and the converter sends nothing anywhere.
+  the kernel, which you can also build yourself. The only NVIDIA files
+  passed on are the ready-made image's boot partitions, unmodified from
+  NVIDIA's driver package with its licence; CUDA, cuDNN and TensorRT come
+  from NVIDIA to each Nano. Nothing here sends anything anywhere.
 - **It has run on one board.** Nobody but the author has converted a Nano
   yet. The chip's over-temperature throttling and shutdown were never
   tested under 5.10. The kernel, NVIDIA's libraries and the desktop's X
@@ -146,14 +148,75 @@ Treat it as an experiment: use a card you can afford to rewrite, and
 
 ## Put it on your own Nano
 
-**Not ready yet:** the converter ran on this project's Nano (2026-10-22),
-from a JetPack 4.6.6 card to the desktop with every step passing, but the
-kernel it downloads is not published yet.
+There are two ways. The ready-made image is the quick one; the converter
+builds the same system from your own JetPack card.
 
-You need a Jetson Nano 4GB on the B01 carrier board (two camera
-connectors), one microSD card of 32 GB or more, a computer with a card
-reader and [balenaEtcher](https://etcher.balena.io/), and internet, an HDMI
-screen, keyboard and mouse on the Nano.
+Either way you need a Jetson Nano 4GB on the B01 carrier board (two camera
+connectors), a microSD card of 32 GB or more that you can erase, a computer
+with a card reader and [balenaEtcher](https://etcher.balena.io/), and on the
+Nano an HDMI screen, a USB keyboard and internet: a USB Wi-Fi adapter
+(tested) or Ethernet (never tested, see above).
+
+### The ready-made image
+
+Tested on this project's Nano on 2026-12-01: written to a blank card, set
+up on the screen, and the GPU stack downloaded, built and checked on the
+Nano with every check passing. The headless start (no keyboard, over SSH)
+is not tested yet.
+
+1. **The board's boot firmware must be JetPack 4.6's.** If your Nano last
+   ran JetPack 4.6.1 or newer with NVIDIA's updates, it is. If not, or if
+   you are unsure: write NVIDIA's JetPack 4.6.1 SD card image
+   ([JetPack archive](https://developer.nvidia.com/embedded/jetpack-archive))
+   to the card, start the Nano from it once, finish NVIDIA's setup and run
+   `sudo apt update && sudo apt dist-upgrade`, which updates the firmware.
+   This project itself never writes it.
+
+2. **Download** `nano26-2026.12.img.xz` and `SHA256SUMS` from the
+   [latest release](https://github.com/igsova/jetson-nano-ubuntu-26/releases/latest),
+   and check the download:
+
+   ```bash
+   sha256sum --ignore-missing -c SHA256SUMS    # nano26-2026.12.img.xz: OK
+   ```
+
+3. **Write it to the card** with balenaEtcher (*Flash from file*, the
+   `.img.xz` as it is, then your card). This erases the card.
+
+4. **Start the Nano** with the screen, keyboard and network connected. It
+   grows the system to the whole card, then asks on the screen:
+   - your account name and password (the password does not show as you
+     type);
+   - the hostname (Enter keeps `nano26`) and your time zone, such as
+     `Europe/Paris` (Enter keeps UTC);
+   - a Wi-Fi network and its password (Enter skips it, for Ethernet);
+   - whether you accept NVIDIA's terms for CUDA, cuDNN, TensorRT and the
+     driver set, with their link.
+
+5. **Type `yes` to NVIDIA's terms**, and the Nano downloads NVIDIA's
+   packages (83 packages, 3.6 GiB) and builds and checks the GPU stack
+   itself, behind the text login: 1 h 40 min on this project's Nano over
+   Wi-Fi. Then it restarts into the desktop.
+   `cat /var/log/nano26/report.txt` lists each check and its result.
+
+   Leave the Nano on and online until the desktop appears. To follow it,
+   log in and run `tail -f /var/log/nano26/stage2.log`. If a step fails (a
+   network outage, say), the screen says which;
+   `sudo systemctl start nano26-stage2` or a restart carries on from that
+   step, keeping what was downloaded.
+
+If you skip the terms, the Nano stays at the text login with SSH, and
+`sudo nano26-gpu-setup` does step 5 later. With no keyboard, after 5
+minutes with no answer it makes the account `nano` with the password
+`nano`, which you must change at the first login (SSH works), and leaves
+the GPU stack for `sudo nano26-gpu-setup`.
+
+The image holds no account, password, SSH key or network: those are made
+on your Nano at the first start. What it holds, and how it is built and
+checked: [docs/RELEASE_IMAGE.md](docs/RELEASE_IMAGE.md). To go back to
+JetPack, write NVIDIA's image to the card again.
+
+### The converter, from your own JetPack card
 
 1. **JetPack 4.6.6.** Write NVIDIA's JetPack 4.6.1 SD card image
    ([JetPack archive](https://developer.nvidia.com/embedded/jetpack-archive))
@@ -176,8 +239,8 @@ screen, keyboard and mouse on the Nano.
    It downloads Ubuntu 26.04, NVIDIA's packages (you accept NVIDIA's terms)
    and the kernel, and copies your account, SSH keys, hostname and Wi-Fi
    into a 6 GB image (estimate). The image holds your password hash, SSH
-   keys and Wi-Fi passwords, so keep it to yourself. Until the kernel is
-   published, add `--kernel DIR` with a kernel built by
+   keys and Wi-Fi passwords, so keep it to yourself. The kernel it would
+   download is not published yet: add `--kernel DIR` with a kernel built by
    [build-jp5-kernel.sh](scripts/host/build-jp5-kernel.sh).
 
 3. **Copy it to your computer:**
@@ -215,6 +278,8 @@ desktop.
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): what runs on the finished
   system, which JetPack each piece comes from, and why it takes three.
 - [docs/CONVERTER.md](docs/CONVERTER.md): the converter, step by step.
+- [docs/RELEASE_IMAGE.md](docs/RELEASE_IMAGE.md): the ready-made image,
+  built on a PC by the same code, and what it holds and does not.
 
 ## The kernel port
 
@@ -252,7 +317,7 @@ that showed it fixed), and each patch file opens with its own description.
 | [scripts/](scripts/README.md) | Everything else, by where it runs: on a converted Nano, on a PC (the kernel build, card backup and restore, model export), the two demos, and the probes used during the port |
 | [patches/jp5](patches/jp5/README.md) | The kernel port: 27 patches, the device tree, the config fragment |
 | [tests/](tests/README.md) | The converter's PC tests, and the small programs the checks run on the Nano (CUDA, OpenGL ES, Vulkan, TensorRT, video) |
-| [docs/](docs) | [Architecture](docs/ARCHITECTURE.md), [the converter](docs/CONVERTER.md), [safety](docs/SAFETY.md), [DeepStream](docs/DEEPSTREAM.md), [card backup](docs/BACKUP.md), [references](docs/REFERENCES.md), and the [write-up](https://igsova.github.io/jetson-nano-ubuntu-26/) (`docs/index.html`, published with GitHub Pages) |
+| [docs/](docs) | [Architecture](docs/ARCHITECTURE.md), [the converter](docs/CONVERTER.md), [the release image](docs/RELEASE_IMAGE.md), [safety](docs/SAFETY.md), [DeepStream](docs/DEEPSTREAM.md), [card backup](docs/BACKUP.md), [references](docs/REFERENCES.md), and the [write-up](https://igsova.github.io/jetson-nano-ubuntu-26/) (`docs/index.html`, published with GitHub Pages) |
 
 ## How it was made
 
@@ -267,9 +332,16 @@ the kernel port.
 
 This repository is under the [MIT licence](LICENSE), except
 [patches/](patches), which is GPL-2.0-only like the kernel it modifies (see
-[patches/LICENSE](patches/LICENSE)). NVIDIA's software is not included: it
-comes from NVIDIA to each Nano, under NVIDIA's terms; Ubuntu's comes from
-Ubuntu's archive. There is no warranty: see [docs/SAFETY.md](docs/SAFETY.md).
+[patches/LICENSE](patches/LICENSE)). NVIDIA's CUDA, cuDNN, TensorRT and
+driver set are not included: they come from NVIDIA to each Nano, under
+NVIDIA's terms; Ubuntu's packages come from Ubuntu's archive. The ready-made
+image holds Ubuntu's packages under their own licences (its `.manifest.txt`
+lists each with its source package), the kernel built from
+[patches/](patches) at the release's tag, and NVIDIA's boot partitions
+unmodified, with NVIDIA's licence beside it (`.nvidia-licence.txt`) and on
+the card. It is based on Ubuntu 26.04 but is not Ubuntu, and is not made or
+endorsed by Canonical or NVIDIA. There is no warranty: see
+[docs/SAFETY.md](docs/SAFETY.md).
 
 ## Thanks
 

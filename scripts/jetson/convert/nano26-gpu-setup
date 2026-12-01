@@ -1,0 +1,39 @@
+#!/bin/bash
+# nano26-gpu-setup: on a release card (docs/RELEASE_IMAGE.md), the GPU stack
+# when the first start left it for later. Shows NVIDIA's terms; once they are
+# accepted (typed yes, or --accept-nvidia-licences), it makes the account that
+# ran sudo stage 2's owner, which builds and checks as it, and starts stage 2:
+# NVIDIA's packages downloaded from NVIDIA, the GPU stack built and checked,
+# about 70 to 90 minutes, then a restart into the desktop.
+# Usage: sudo nano26-gpu-setup [--accept-nvidia-licences]
+set -u
+state=/var/lib/nano26
+terms=https://docs.nvidia.com/jetson/jetpack/eula/index.html
+[ "$(id -u)" = 0 ] || { echo 'Run it with sudo: sudo nano26-gpu-setup'; exit 1; }
+[ "$(sed -n 's/^release=//p' "$state/settings" 2> /dev/null)" = 1 ] \
+    || { echo 'This card was not written from a nano26 release image.'; exit 1; }
+if [ -f "$state/stage2.done" ]; then
+    echo 'The GPU stack is installed already (/var/log/nano26/report.txt).'
+    exit 0
+fi
+user=${SUDO_USER:-}
+uid=$(id -u "$user" 2> /dev/null || echo 0)
+if [ -z "$user" ] || [ "$uid" -lt 1000 ]; then
+    echo 'Run it with sudo from your own account: stage 2 builds and checks as that account.'
+    exit 1
+fi
+echo "The GPU stack: NVIDIA's driver set, CUDA 11.4 and 12.6, cuDNN and TensorRT, and the"
+echo 'GPU desktop. They come from NVIDIA, downloaded to this Nano (a few GB) and set up'
+echo "here in about 70 to 90 minutes, as $user, under NVIDIA's terms:"
+echo "  $terms"
+if [ "${1:-}" != --accept-nvidia-licences ]; then
+    read -r -p 'Type yes to accept them and start: ' answer || answer=
+    [ "${answer,,}" = yes ] || { echo 'Not accepted; nothing changed.'; exit 1; }
+fi
+{ grep -v -e '^owner=' -e '^nvidia-terms=' "$state/settings"
+  printf 'owner=%s\nnvidia-terms=accepted by %s %s\n' "$user" "$user" "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+} > "$state/settings.new" && mv -f "$state/settings.new" "$state/settings" || exit 1
+systemctl enable nano26-stage2.service || exit 1
+systemctl --no-block start nano26-stage2.service || exit 1
+echo 'Stage 2 started. Follow it with: journalctl -fu nano26-stage2'
+echo 'It restarts into the desktop when done; /var/log/nano26/report.txt says what passed.'
