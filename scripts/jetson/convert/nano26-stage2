@@ -173,7 +173,7 @@ step_nvidia_download() {
             waited=$((waited + 5))
         done
     fi
-    rm -rf "$mirror"
+    # The mirror stays: packages already downloaded and checked are kept.
     run python3 -I "$repo/scripts/jetson/convert/nano26-convert" --fetch-nvidia-mirror / || return 1
     chown -R "$owner:$group" "$mirror"
 }

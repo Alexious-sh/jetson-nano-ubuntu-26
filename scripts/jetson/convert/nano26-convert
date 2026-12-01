@@ -121,6 +121,7 @@ for NVIDIA's servers, keys and pins. Written for the Python 3.6 of JetPack
 import argparse
 import contextlib
 import hashlib
+import http.client
 import importlib.util
 import io
 import json
@@ -1178,20 +1179,54 @@ def wait_for(node, seconds=20):
     raise Failed('%s did not appear' % node)
 
 
+DOWNLOAD_TRIES = 6
+DOWNLOAD_TIMEOUT = 60
+
+
 def download(url, dest, sha256):
-    """Fetch url to dest over HTTPS and check its SHA-256."""
+    """Fetch url to dest over HTTPS and check its SHA-256. A stalled or dropped
+    connection is tried again, from where it stopped when the server allows a
+    range (a release card's first download, 3.6 GiB over Wi-Fi, failed on one
+    minute's stall)."""
+    if os.path.isfile(dest) and sha256_file(dest) == sha256:
+        log.record('kept %s, sha256 %s' % (dest, sha256))    # from a run that stopped later
+        return
     tmp = dest + '.part'
-    h = hashlib.sha256()
-    req = urllib.request.Request(url, headers={'User-Agent': 'nano26-convert'})
-    with urllib.request.urlopen(req, timeout=60, context=ssl.create_default_context()) as r, open(tmp, 'wb') as f:
-        for block in iter(lambda: r.read(1 << 20), b''):
-            h.update(block)
-            f.write(block)
-    if h.hexdigest() != sha256:
+    with contextlib.suppress(OSError):
+        os.unlink(tmp)
+    for attempt in range(1, DOWNLOAD_TRIES + 1):
+        have = os.path.getsize(tmp) if os.path.exists(tmp) else 0
+        headers = {'User-Agent': 'nano26-convert'}
+        if have:
+            headers['Range'] = 'bytes=%d-' % have
+        req = urllib.request.Request(url, headers=headers)
+        try:
+            with urllib.request.urlopen(req, timeout=DOWNLOAD_TIMEOUT, context=ssl.create_default_context()) as r, \
+                    open(tmp, 'ab' if have and getattr(r, 'status', None) == 206 else 'wb') as f:
+                for block in iter(lambda: r.read(1 << 20), b''):
+                    f.write(block)
+                left = getattr(r, 'length', None)       # (file: URLs, the tests' stand-ins, have none)
+                if left:                  # the connection closed early, which read() does not raise
+                    raise http.client.IncompleteRead(b'', left)
+            break
+        except urllib.error.HTTPError as e:
+            if e.code == 416:             # the range is past the end: start again
+                os.unlink(tmp)
+            elif e.code < 500 or attempt == DOWNLOAD_TRIES:
+                raise
+            error = e
+        except (socket.timeout, ConnectionError, http.client.HTTPException, urllib.error.URLError) as e:
+            if attempt == DOWNLOAD_TRIES:
+                raise
+            error = e
+        say('  %s: %s; trying again (%d of %d)' % (url.rsplit('/', 1)[-1], str(error) or type(error).__name__,
+                                                 attempt + 1, DOWNLOAD_TRIES))
+        time.sleep(min(10 * attempt, 30))
+    if sha256_file(tmp) != sha256:
         os.unlink(tmp)
         raise Failed('%s does not match its pinned SHA-256' % url)
     os.rename(tmp, dest)
-    log.record('downloaded %s, sha256 %s' % (url, h.hexdigest()))
+    log.record('downloaded %s, sha256 %s' % (url, sha256))
 
 
 def ubuntu_base(app):
@@ -2130,7 +2165,10 @@ def main_fetch(args):
         got = key_fingerprints(key) if os.path.isfile(key) else []
         if not got or got[0] != want:
             raise Failed('%s is not NVIDIA\'s Jetson key (%s, expected %s)' % (key, got[0] if got else 'unreadable', want))
-        shutil.rmtree(os.path.join(target, MIRROR), ignore_errors=True)
+        # An earlier run's packages stay: download() keeps each one whose SHA-256
+        # matches, so a run stopped by the network does not start over. Its
+        # lists of what each step takes are made again.
+        shutil.rmtree(os.path.join(target, MIRROR, 'sets'), ignore_errors=True)
         nvidia_packages(target, key)
     except (Failed, OSError, subprocess.SubprocessError, urllib.error.URLError, ValueError) as e:
         say('STOPPED: %s' % (str(e) or type(e).__name__))

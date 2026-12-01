@@ -438,6 +438,57 @@ def stage2_settings_test():
     report('zram swap as the reference', "printf '%s'" % mod.ZRAM.replace('\n', '\\n') in script)
 
 
+def download_test(mod, tmp):
+    """download(): a connection dropped halfway is tried again from where it
+    stopped (a Range request), and a file already there with its SHA-256 is kept."""
+    import http.server
+    import threading
+    body = os.urandom(3 << 20)
+    digest = hashlib.sha256(body).hexdigest()
+    seen = []
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            ranged = self.headers.get('Range')
+            seen.append(ranged)
+            if ranged is None:            # the first answer stops halfway
+                self.send_response(200)
+                self.send_header('Content-Length', str(len(body)))
+                self.end_headers()
+                self.wfile.write(body[:len(body) // 2])
+                self.close_connection = True
+                return
+            start = int(ranged.split('=')[1].rstrip('-'))
+            self.send_response(206)
+            self.send_header('Content-Range', 'bytes %d-%d/%d' % (start, len(body) - 1, len(body)))
+            self.send_header('Content-Length', str(len(body) - start))
+            self.end_headers()
+            self.wfile.write(body[start:])
+
+        def log_message(self, *args):
+            pass
+
+    server = http.server.HTTPServer(('127.0.0.1', 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    url = 'http://127.0.0.1:%d/package.deb' % server.server_port
+    dest = os.path.join(tmp, 'downloaded.deb')
+    sleep, mod.time.sleep = mod.time.sleep, lambda s: None
+    try:
+        with contextlib.redirect_stdout(io.StringIO()):
+            mod.download(url, dest, digest)
+            first = list(seen)
+            mod.download(url, dest, digest)
+    finally:
+        mod.time.sleep = sleep
+        server.shutdown()
+    with open(dest, 'rb') as f:
+        same = f.read() == body
+    ok = same and first == [None, 'bytes=%d-' % (len(body) // 2)] and seen == first
+    print('%-34s %s' % ('download resumes, keeps a good file', 'PASS' if ok else 'FAIL %s %s' % (same, seen)))
+    if not ok:
+        failures.append('download')
+
+
 def release_test(tmp, root, source, kernel):
     """--release-image up to writing (test_release_image.py writes), stage 2's
     NVIDIA download on a release card (--fetch-nvidia-mirror) and the audit."""
@@ -494,8 +545,11 @@ def release_test(tmp, root, source, kernel):
            and sets == ['cuda12.txt', 'install.txt', 'l4t.txt', 'trt82.txt'] and sums.returncode == 0
            and not os.path.exists(os.path.join(card, mod.STATE, 'nvidia-work')), p.stdout[-2000:] + sums.stdout)
     write(card, mod.MIRROR + '/sets/stale.txt', 'left by an interrupted run\n')
+    debs = sorted(os.path.join(d, n) for d, _, names in os.walk(mirror) for n in names if n.endswith('.deb'))
+    before = [os.stat(d).st_mtime_ns for d in debs]
     p = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, universal_newlines=True)
-    report('release: NVIDIA download again starts over', p.returncode == 0
+    report('release: NVIDIA download again keeps its packages', p.returncode == 0 and debs
+           and [os.stat(d).st_mtime_ns for d in debs] == before
            and not os.path.exists(os.path.join(mirror, 'sets', 'stale.txt')), p.stdout[-2000:])
     write(card, mod.RELEASE_KEY, 'not a key\n')
     expect('release: another key refused', (lambda q: (q.returncode, q.stdout))(subprocess.run(
@@ -579,6 +633,7 @@ def main():
         print('%-34s %s' % ('setup questions on the screen', 'PASS' if ok else 'FAIL'))
         if not ok:
             failures.append('setup stderr')
+        download_test(mod, tmp)
         layout = mod.target_layout(parts, 63864569856)
         app = layout[1]
         total = 63864569856 // 512
