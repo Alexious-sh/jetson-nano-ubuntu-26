@@ -317,8 +317,8 @@ def kernel_download_test(tmp, root, source, kernel):
 
 
 def download_retry_test():
-    """download() retries a reset or stalled connection, and does not retry a
-    SHA-256 mismatch or a refusal; no network, no waiting. (From pull request 1,
+    """download() retries a reset or stalled connection and a busy server (429,
+    5xx), and does not retry a SHA-256 mismatch or a refusal; no network, no waiting. (From pull request 1,
     with urlopen as the stand-in, since download() now resumes in one function.)"""
     import socket
     import types
@@ -375,6 +375,9 @@ def download_retry_test():
     report('SHA-256 mismatch not retried', n == 1 and isinstance(error, mod.Failed), (n, error))
     n, error = attempts([urllib.error.HTTPError('https://example.invalid/p.deb', 403, 'Forbidden', {}, None)])
     report('HTTP 403 not retried', n == 1 and isinstance(error, urllib.error.HTTPError), (n, error))
+    n, error = attempts([urllib.error.HTTPError('https://example.invalid/p.deb', code, 'Busy', {}, None)
+                         for code in (429, 503)])
+    report('HTTP 429 and 503 retried', n == 3 and error is None and len(waits) == 2, (n, error))
 
 
 def load_file(path, name):

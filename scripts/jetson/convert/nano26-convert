@@ -1210,12 +1210,15 @@ def download(url, dest, sha256):
                     raise http.client.IncompleteRead(b'', left)
             break
         except urllib.error.HTTPError as e:
+            # A refusal is not tried again, as another try would get the same answer;
+            # a busy server (429, 5xx) is.
+            if (e.code < 500 and e.code not in (416, 429)) or attempt == DOWNLOAD_TRIES:
+                raise
             if e.code == 416:             # the range is past the end: start again
                 os.unlink(tmp)
-            elif e.code < 500 or attempt == DOWNLOAD_TRIES:
-                raise
             error = e
-        except (socket.timeout, ConnectionError, http.client.HTTPException, urllib.error.URLError) as e:
+        except (socket.timeout, ConnectionError, ssl.SSLError, http.client.HTTPException,
+                urllib.error.URLError) as e:
             if attempt == DOWNLOAD_TRIES:
                 raise
             error = e
