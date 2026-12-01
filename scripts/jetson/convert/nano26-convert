@@ -90,6 +90,20 @@ Writing, after the user accepts NVIDIA's terms and types the target's name
      the end of the card the image is written to.
 The last line is NANO26_CONVERT=DONE or FAIL.
 
+A release image, on a PC (docs/RELEASE_IMAGE.md):
+    sudo ./nano26-convert --release-image OUT/nano26.img --source-disk CARD.img
+        --kernel DIR [--audit-strings FILE] [--nvidia-licence FILE] [--xz] [--dry-run]
+builds an image anyone can write to a card, from a JetPack 4.6.6 card image
+(its 13 boot partitions, and from its APP, read-only, what the checks and
+the initrd read): Ubuntu 26.04 installed in an arm64 chroot by
+nano26-first-boot, the kernel (whose banner must name RELEASE_KERNEL_BUILDER),
+stage 2 and nano26-setup, and no account, key, network profile or NVIDIA
+package. It is cleaned, checked for personal data (the words in
+--audit-strings among them) and cut; the person's first start asks for an
+account and NVIDIA's terms, and stage 2 then downloads NVIDIA's packages
+(--fetch-nvidia-mirror) and builds the GPU stack on that Nano. The last line
+is NANO26_RELEASE=DONE or FAIL.
+
 The target is never guessed: --target names it, it is checked again just
 before writing, and only it is written. Serial numbers are not read. The
 board's boot firmware and the running card are never written.
@@ -107,6 +121,7 @@ for NVIDIA's servers, keys and pins. Written for the Python 3.6 of JetPack
 import argparse
 import contextlib
 import hashlib
+import http.client
 import importlib.util
 import io
 import json
@@ -199,6 +214,28 @@ STATE = 'var/lib/nano26'
 FIRST_BOOT = '/usr/lib/nano26/first-boot'
 STAGE2 = '/usr/lib/nano26/stage2'
 STAGE2_UNIT = 'nano26-stage2.service'
+
+# --- a release image (--release-image, docs/RELEASE_IMAGE.md) ---
+# Built on a PC from a JetPack 4.6.6 card image, for anyone to write to a card:
+# Ubuntu 26.04 installed, the kernel and the boot partitions, and nobody's
+# account, keys or network. NVIDIA's packages are not in it: stage 2 downloads
+# them on the person's own Nano once they accept NVIDIA's terms.
+RELEASE_HOSTNAME = 'nano26'
+# The kernel's banner names who built it (Linux version ... (USER@HOST)); a
+# release kernel is built by build-jp5-kernel.sh, which sets these.
+RELEASE_KERNEL_BUILDER = 'nano26@build'
+# NVIDIA's public Jetson apt key, for stage 2's downloads on the person's Nano.
+RELEASE_KEY = 'usr/lib/nano26/keys/jetson-ota-public.asc'
+# The licence of NVIDIA's boot partitions, as JetPack 4 installs it.
+NVIDIA_LICENCE = '/usr/share/doc/nvidia-l4t-bootloader/copyright'
+RELEASE_LICENCE = 'usr/share/doc/nano26/NVIDIA-L4T-bootloader-licence.txt'
+SETUP = '/usr/lib/nano26/setup'
+SETUP_UNIT = 'nano26-setup.service'
+GPU_SETUP = '/usr/sbin/nano26-gpu-setup'
+# Stage 2 on a release card downloads NVIDIA's packages with this script's
+# own code (--fetch-nvidia-mirror), which reads install-u26-r35.sh's pins.
+RELEASE_REPO_FILES = ['scripts/jetson/convert/nano26-convert', 'scripts/jetson/install-u26-r35.sh']
+RELEASE_HOSTS = [h for h in HOSTS if 'nvidia' not in h[1] and 'github' not in h[1]]
 
 # --- stage 2's inputs (docs/CONVERTER.md) ---
 # The repository this converter is in; stage 2 runs its scripts.
@@ -758,10 +795,10 @@ def check_clock(c):
                     + ('' if year >= 2026 else '; set the clock (network time) first: apt checks signature dates'))
 
 
-def check_network(c):
+def check_network(c, hosts=HOSTS):
     ctx = ssl.create_default_context()
     bad = []
-    for label, url in HOSTS:
+    for label, url in hosts:
         try:
             req = urllib.request.Request(url, method='HEAD', headers={'User-Agent': 'nano26-convert'})
             urllib.request.urlopen(req, timeout=20, context=ctx).close()
@@ -769,7 +806,7 @@ def check_network(c):
             pass                      # the host answered; an error page still proves the route
         except (OSError, socket.timeout) as e:
             bad.append('%s (%s)' % (label, getattr(e, 'reason', e)))
-    return c.result('network', not bad, 'all %d hosts answer' % len(HOSTS) if not bad else 'no answer from ' + ', '.join(bad))
+    return c.result('network', not bad, 'all %d hosts answer' % len(hosts) if not bad else 'no answer from ' + ', '.join(bad))
 
 
 # --- what is copied from this system ---
@@ -966,6 +1003,10 @@ def run(*cmd, **kw):
     quiet = kw.pop('quiet', False)
     ok = kw.pop('ok', (0,))
     log.record('$ ' + kw.pop('shown', ' '.join(cmd)))
+    # Never the terminal as input: apt-get, under qemu-user in the chroot and with
+    # sudo's terminal as its standard input, was stopped (state T) for hours.
+    if 'input' not in kw:
+        kw.setdefault('stdin', subprocess.DEVNULL)
     p = subprocess.run(list(cmd), stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                        universal_newlines=True, **kw)
     if p.stdout:
@@ -1115,14 +1156,15 @@ def cut_image(where, info, parts, layout, disk_guid):
     return total
 
 
-def hand_over(where):
+def hand_over(where, private=True):
     """The image and its SHA-256 file, for the account that ran sudo and only it: the
-    image holds the password hashes, SSH keys and network profiles copied into it."""
+    image holds the password hashes, SSH keys and network profiles copied into it.
+    A release image (private=False) holds none, and anyone may read it."""
     digest = sha256_file(where)
     with open(where + '.sha256', 'w') as f:
         f.write('%s  %s\n' % (digest, os.path.basename(where)))
     for p in (where, where + '.sha256'):
-        os.chmod(p, 0o600)
+        os.chmod(p, 0o600 if private else 0o644)
         if os.environ.get('SUDO_UID', '').isdigit() and os.environ.get('SUDO_GID', '').isdigit():
             os.chown(p, int(os.environ['SUDO_UID']), int(os.environ['SUDO_GID']))
     log.record('image sha256 %s' % digest)
@@ -1137,20 +1179,54 @@ def wait_for(node, seconds=20):
     raise Failed('%s did not appear' % node)
 
 
+DOWNLOAD_TRIES = 6
+DOWNLOAD_TIMEOUT = 60
+
+
 def download(url, dest, sha256):
-    """Fetch url to dest over HTTPS and check its SHA-256."""
+    """Fetch url to dest over HTTPS and check its SHA-256. A stalled or dropped
+    connection is tried again, from where it stopped when the server allows a
+    range (a release card's first download, 3.6 GiB over Wi-Fi, failed on one
+    minute's stall)."""
+    if os.path.isfile(dest) and sha256_file(dest) == sha256:
+        log.record('kept %s, sha256 %s' % (dest, sha256))    # from a run that stopped later
+        return
     tmp = dest + '.part'
-    h = hashlib.sha256()
-    req = urllib.request.Request(url, headers={'User-Agent': 'nano26-convert'})
-    with urllib.request.urlopen(req, timeout=60, context=ssl.create_default_context()) as r, open(tmp, 'wb') as f:
-        for block in iter(lambda: r.read(1 << 20), b''):
-            h.update(block)
-            f.write(block)
-    if h.hexdigest() != sha256:
+    with contextlib.suppress(OSError):
+        os.unlink(tmp)
+    for attempt in range(1, DOWNLOAD_TRIES + 1):
+        have = os.path.getsize(tmp) if os.path.exists(tmp) else 0
+        headers = {'User-Agent': 'nano26-convert'}
+        if have:
+            headers['Range'] = 'bytes=%d-' % have
+        req = urllib.request.Request(url, headers=headers)
+        try:
+            with urllib.request.urlopen(req, timeout=DOWNLOAD_TIMEOUT, context=ssl.create_default_context()) as r, \
+                    open(tmp, 'ab' if have and getattr(r, 'status', None) == 206 else 'wb') as f:
+                for block in iter(lambda: r.read(1 << 20), b''):
+                    f.write(block)
+                left = getattr(r, 'length', None)       # (file: URLs, the tests' stand-ins, have none)
+                if left:                  # the connection closed early, which read() does not raise
+                    raise http.client.IncompleteRead(b'', left)
+            break
+        except urllib.error.HTTPError as e:
+            if e.code == 416:             # the range is past the end: start again
+                os.unlink(tmp)
+            elif e.code < 500 or attempt == DOWNLOAD_TRIES:
+                raise
+            error = e
+        except (socket.timeout, ConnectionError, http.client.HTTPException, urllib.error.URLError) as e:
+            if attempt == DOWNLOAD_TRIES:
+                raise
+            error = e
+        say('  %s: %s; trying again (%d of %d)' % (url.rsplit('/', 1)[-1], str(error) or type(error).__name__,
+                                                 attempt + 1, DOWNLOAD_TRIES))
+        time.sleep(min(10 * attempt, 30))
+    if sha256_file(tmp) != sha256:
         os.unlink(tmp)
         raise Failed('%s does not match its pinned SHA-256' % url)
     os.rename(tmp, dest)
-    log.record('downloaded %s, sha256 %s' % (url, h.hexdigest()))
+    log.record('downloaded %s, sha256 %s' % (url, sha256))
 
 
 def ubuntu_base(app):
@@ -1269,20 +1345,23 @@ def recorded_output():
             log.record('  ' + line)
 
 
-def nvidia_packages(app):
+def nvidia_packages(app, jetson_key=None):
     """NVIDIA's packages for stage 2, and Ubuntu 20.04's X server, in a copy of
     the repositories under MIRROR: the signed indexes, checked by
     fetch-r35-cuda.py's and fetch-cuda12-probe.py's code, then each package
     against its index entry and, where the repository pins one, its SHA-256.
-    Lists of what each stage 2 step takes go to MIRROR/sets."""
+    Lists of what each stage 2 step takes go to MIRROR/sets. The Jetson key is
+    JetPack 4's copy (JETSON_KEY), unless JETSON_KEY names another file (a
+    release card's stage 2: RELEASE_KEY)."""
     m, l = cuda12(), l4t()
     fetch, probe = m.fetch, m.probe
     fetch.BASE, probe.CUDA_REPO = source_url(JETSON_URL), source_url(CUDA_URL)
     mirror = os.path.join(app, MIRROR)
     work = os.path.join(app, STATE, 'nvidia-work')
+    shutil.rmtree(work, ignore_errors=True)       # an earlier, interrupted run's
     os.makedirs(work, mode=0o700)
     key = os.path.join(mirror, 'keys', 'jetson-ota-public.asc')
-    mirror_copy(path(JETSON_KEY), key)
+    mirror_copy(jetson_key or path(JETSON_KEY), key)
     indexes = {}
     with recorded_output():
         gnupg, keyring = fetch.prepare_keyring(Path(work), Path(key))
@@ -1479,22 +1558,23 @@ ZRAM = '[zram0]\nzram-size = ram / 2\nswap-priority = 100\n'  # as add-u26-deskt
 SSHD_IPQOS = '# nano26-convert: no DSCP EF marking (docs/CONVERTER.md)\nIPQoS none\n'
 
 
-def prepare_stage2(app):
-    """nano26-stage2, its unit, and the repository files it runs, with their
-    SHA-256 in /usr/lib/nano26/repo/SHA256SUMS, which stage 2 checks. zram swap
-    is set up here, so the first boot with systemd has it for stage 2's builds."""
+def prepare_stage2(app, extra=()):
+    """nano26-stage2, its unit, and the repository files it runs (REPO_FILES and
+    EXTRA), with their SHA-256 in /usr/lib/nano26/repo/SHA256SUMS, which stage 2
+    checks. zram swap is set up here, so the first boot with systemd has it for
+    stage 2's builds."""
     script, unit = stage2_files()
     copy_file(script, os.path.join(app, STAGE2.lstrip('/')), 0o755)
     copy_file(unit, os.path.join(app, 'etc/systemd/system', STAGE2_UNIT), 0o644)
     repo = os.path.join(app, 'usr/lib/nano26/repo')
     sums = []
-    for rel in REPO_FILES:
+    for rel in REPO_FILES + list(extra):
         src = os.path.join(REPO, rel)
         copy_file(src, os.path.join(repo, rel), 0o755 if os.stat(src).st_mode & 0o111 else 0o644)
         sums.append('%s  %s\n' % (sha256_file(src), rel))
     write_file(os.path.join(repo, 'SHA256SUMS'), ''.join(sums))
     write_file(os.path.join(app, 'etc/systemd/zram-generator.conf'), ZRAM)
-    say('  stage 2 with %d repository files, for the first boot with systemd' % len(REPO_FILES))
+    say('  stage 2 with %d repository files, for the first boot with systemd' % len(sums))
 
 
 def copy_identity(app, args):
@@ -1650,6 +1730,454 @@ def stage1(source, target, args):
             shutil.rmtree(fetched, ignore_errors=True)
 
 
+# --- a release image (--release-image) and a release card's NVIDIA download ---
+
+def kernel_builder(folder):
+    """USER@HOST from the kernel's banner (Linux version RELEASE (USER@HOST) ...), or None."""
+    try:
+        with open(os.path.join(folder, 'Image'), 'rb') as f:
+            data = f.read()
+    except OSError:
+        return None
+    m = re.search(rb'Linux version \S+ \(([^()\s]+)\)', data)
+    return m.group(1).decode('ascii', 'replace') if m else None
+
+
+def release_files():
+    """nano26-setup, its unit and nano26-gpu-setup, beside this script."""
+    here = os.path.dirname(os.path.abspath(__file__))
+    return [os.path.join(here, n) for n in ('nano26-setup', SETUP_UNIT, 'nano26-gpu-setup')]
+
+
+def check_release_inputs(c, args):
+    """What a release image needs besides the converter's own inputs."""
+    problems = []
+    for name in release_files():
+        if not os.path.isfile(name):
+            problems.append('%s is not beside this script' % os.path.basename(name))
+    missing = [rel for rel in RELEASE_REPO_FILES if not os.path.isfile(os.path.join(REPO, rel))]
+    if missing:
+        problems.append('not in this copy of the repository: %s' % ', '.join(missing))
+    c.result('release', not problems, 'nano26-setup, %s, nano26-gpu-setup and %d repository files for stage 2\'s '
+             'downloads' % (SETUP_UNIT, len(RELEASE_REPO_FILES)) + ('; ' + '; '.join(problems) if problems else ''))
+    builder = kernel_builder(args.kernel)
+    c.result('builder', builder == RELEASE_KERNEL_BUILDER, 'the kernel\'s banner names %s' % (builder or 'nobody')
+             + ('' if builder == RELEASE_KERNEL_BUILDER else '; a release kernel names %s: rebuild it with '
+                'scripts/host/build-jp5-kernel.sh, which sets it' % RELEASE_KERNEL_BUILDER))
+    licence = args.nvidia_licence or path(NVIDIA_LICENCE)
+    ok = os.path.isfile(licence) and os.path.getsize(licence) > 0
+    c.result('licence', ok, '%s, NVIDIA\'s licence for the boot partitions' % licence
+             + ('' if ok else '; not found: give it with --nvidia-licence FILE'))
+    if args.audit_strings:
+        try:
+            n = len(audit_strings(args.audit_strings))
+            c.result('audit', n > 0, '%s: %d strings the image must not hold' % (args.audit_strings, n))
+        except OSError as e:
+            c.result('audit', False, '%s: %s' % (args.audit_strings, e))
+    else:
+        say('CHECK audit    SKIP  no --audit-strings: only the built-in personal-data checks run')
+
+
+def audit_strings(name):
+    with open(name, encoding='utf-8') as f:
+        return [line.strip() for line in f if line.strip() and not line.startswith('#')]
+
+
+def mount_source_root(source_disk, parts, m):
+    """The JetPack 4.6.6 card image's APP, read-only, as the tree this script reads
+    (/etc/nv_tegra_release, dpkg's status, the USB 3 firmware, NVIDIA's key)."""
+    app = parts[1]
+    dev = run('losetup', '--find', '--show', '--read-only', '--offset', str(app['start'] * SECTOR),
+              '--sizelimit', str(app['size'] * SECTOR), source_disk).strip()
+    m.stack.append(('loop', dev))
+    folder = '/run/nano26-convert/source'
+    os.makedirs(folder, mode=0o700, exist_ok=True)
+    m.mount('-t', 'ext4', '-o', 'ro,noload', dev, folder)
+    return folder
+
+
+def print_release_plan(source, target, args):
+    info, parts = source
+    layout = target_layout(parts, target['bytes'])
+    say()
+    say('PLAN (a release image)')
+    say('The image: %s, built in %s here, then cut to its contents.' % (target['image'], human(target['bytes'])))
+    say('Written to a whole card of 32 GB or more, its first start grows APP to the card\'s end.')
+    say('1. Partition table (GPT), the 13 boot partitions copied unchanged from %s:' % args.source_disk)
+    for n in sorted(layout, key=lambda n: layout[n]['start']):
+        p = layout[n]
+        say('   p%-2d %-8s start %9d  %10s  %s' % (n, p['name'], p['start'],
+                                                 'to the end' if n == 1 else human(p['size'] * SECTOR),
+                                                 'new ext4, Ubuntu 26.04' if n == 1 else 'copied'))
+    say('2. Ubuntu Base 26.04.1 and Ubuntu\'s packages (the desktops among them), downloaded')
+    say('   and installed here in an arm64 chroot by nano26-first-boot.')
+    say('3. The 5.10 kernel from %s (built by %s), stage 2, nano26-setup and' % (args.kernel, kernel_builder(args.kernel)))
+    say('   nano26-gpu-setup, NVIDIA\'s public apt key and NVIDIA\'s licence for the boot partitions.')
+    say('4. No account, password, SSH key, network profile or NVIDIA package: the image is')
+    say('   cleaned (machine ID, host keys, logs, caches) and checked for personal data.')
+    say('On the person\'s Nano, the first start grows the card, makes new SSH keys, asks for an')
+    say('account, the hostname, the time zone and Wi-Fi on the HDMI screen (or makes the')
+    say('account nano after %d minutes with no answer), and asks whether to accept NVIDIA\'s' % 5)
+    say('terms; then stage 2 downloads NVIDIA\'s packages and builds the GPU stack there.')
+
+
+def release_identity(app):
+    """Nobody's identity: the release hostname, the SSH and NetworkManager settings
+    the converter writes, and the settings nano26-first-boot and nano26-setup read."""
+    write_file(os.path.join(app, 'etc/ssh/sshd_config.d/50-nano26-ipqos.conf'), SSHD_IPQOS)
+    write_file(os.path.join(app, 'etc/hostname'), RELEASE_HOSTNAME + '\n')
+    write_file(os.path.join(app, 'etc/hosts'),
+               '127.0.0.1 localhost\n127.0.1.1 %s\n::1 localhost ip6-localhost ip6-loopback\n' % RELEASE_HOSTNAME)
+    write_file(os.path.join(app, 'etc/NetworkManager/conf.d/10-globally-managed-devices.conf'), '')
+    settings = ['release=1', 'zone=Etc/UTC', 'owner=', 'card-min=%d' % MIN_TARGET]
+    write_file(os.path.join(app, STATE, 'settings'), ''.join(s + '\n' for s in settings))
+    say('  hostname %s; no account, SSH host key or network profile' % RELEASE_HOSTNAME)
+
+
+def prepare_release(app, args):
+    setup, unit, gpu_setup = release_files()
+    copy_file(setup, os.path.join(app, SETUP.lstrip('/')), 0o755)
+    copy_file(unit, os.path.join(app, 'etc/systemd/system', SETUP_UNIT), 0o644)
+    copy_file(gpu_setup, os.path.join(app, GPU_SETUP.lstrip('/')), 0o755)
+    copy_file(path(JETSON_KEY), os.path.join(app, RELEASE_KEY), 0o644)
+    copy_file(args.nvidia_licence or path(NVIDIA_LICENCE), os.path.join(app, RELEASE_LICENCE), 0o644)
+    say('  nano26-setup and nano26-gpu-setup, NVIDIA\'s public apt key and boot partition licence')
+
+
+# Removed from a release image after the install: what identifies one machine
+# (systemd, D-Bus, SSH and ssl-cert make these on install), logs and caches.
+SCRUB_FILES = ['var/lib/dbus/machine-id', 'var/lib/systemd/random-seed', 'var/lib/systemd/credential.secret',
+               'etc/ssl/private/ssl-cert-snakeoil.key', 'etc/ssl/certs/ssl-cert-snakeoil.pem',
+               'var/cache/debconf/passwords.dat', 'var/cache/debconf/passwords.dat-old']
+SCRUB_EMPTIED = ['var/log', 'var/cache/apt', 'var/lib/apt/lists', 'tmp', 'var/tmp', 'var/crash',
+                 'var/backups', 'var/lib/nano26/build', 'var/lib/systemd/coredump']
+ROOT_SKELETON = {'.bashrc', '.profile'}
+
+
+def release_scrub(app):
+    """What identifies the build or one machine, removed; the first start makes its own."""
+    removed = 0
+    with open(os.path.join(app, 'etc/machine-id'), 'w'):
+        pass                                     # empty: systemd makes one on the first start
+    for rel in SCRUB_FILES:
+        p = os.path.join(app, rel)
+        if os.path.isfile(p) and not os.path.islink(p):
+            os.unlink(p)
+            removed += 1
+    ssh = os.path.join(app, 'etc/ssh')
+    for name in os.listdir(ssh):
+        if name.startswith('ssh_host_'):
+            os.unlink(os.path.join(ssh, name))
+            removed += 1
+    for rel in SCRUB_EMPTIED:
+        top = os.path.join(app, rel)
+        if not os.path.isdir(top):
+            continue
+        for walk_top, dirs, files in os.walk(top):
+            for name in files:
+                os.unlink(os.path.join(walk_top, name))
+                removed += 1
+        if rel == 'var/lib/nano26/build':
+            shutil.rmtree(top)
+    home = os.path.join(app, 'root')
+    for name in os.listdir(home):
+        if name not in ROOT_SKELETON:
+            p = os.path.join(home, name)
+            shutil.rmtree(p) if os.path.isdir(p) and not os.path.islink(p) else os.unlink(p)
+            removed += 1
+    say('  cleaned: machine ID emptied, %d files removed (SSH host keys, logs, caches)' % removed)
+
+
+KEY_MARKER = re.compile(rb'-----BEGIN (?:RSA |EC |DSA |OPENSSH |ENCRYPTED )?PRIVATE KEY-----')
+KEY_FOLDERS = ['etc', 'root', 'home', 'var', 'boot', 'usr/lib/nano26', 'usr/local']
+SKIPPED_TOPS = {'proc', 'sys', 'dev', 'run'}
+
+
+def release_audit(app, strings, report):
+    """The image's APP checked for personal data. Returns the problems found;
+    REPORT gets every check with its result."""
+    problems = []
+    lines = []
+
+    def note(label, found):
+        lines.append('%-18s %s' % (label, 'PASS' if not found else 'FAIL: ' + '; '.join(found[:10])))
+        problems.extend('%s: %s' % (label, f) for f in found)
+
+    def rel(p):
+        return '/' + os.path.relpath(p, app)
+
+    people = []
+    with open(os.path.join(app, 'etc/passwd')) as f:
+        for line in f:
+            fields = line.rstrip('\n').split(':')
+            if len(fields) == 7 and fields[2].isdigit() and 1000 <= int(fields[2]) < 60000:
+                people.append(fields[0])
+    note('accounts', ['account %s' % n for n in people])
+    with open(os.path.join(app, 'etc/shadow')) as f:
+        hashes = [line.split(':')[0] for line in f if len(line.split(':')) > 1 and line.split(':')[1][:1] == '$']
+    note('passwords', ['%s has a password' % n for n in hashes])
+    homes = os.path.join(app, 'home')
+    note('homes', ['/home/' + n for n in (os.listdir(homes) if os.path.isdir(homes) else [])])
+    note('root-home', ['/root/' + n for n in os.listdir(os.path.join(app, 'root')) if n not in ROOT_SKELETON])
+    found = []
+    for folder in ('etc/NetworkManager/system-connections', 'etc/wireguard', 'etc/netplan',
+                   'var/lib/NetworkManager', 'etc/openvpn', 'etc/wpa_supplicant'):
+        top = os.path.join(app, folder)
+        for walk_top, dirs, files in os.walk(top):
+            found += [rel(os.path.join(walk_top, n)) for n in files
+                      if not (folder == 'etc/wpa_supplicant' and n in ('action_wpa.sh', 'functions.sh', 'ifupdown.sh'))]
+    note('networks', found)
+    found = [rel(os.path.join(app, 'etc/ssh', n)) for n in os.listdir(os.path.join(app, 'etc/ssh'))
+             if n.startswith('ssh_host_')]
+    machine_id = os.path.join(app, 'etc/machine-id')
+    if os.path.getsize(machine_id):
+        found.append('/etc/machine-id is not empty')
+    dbus_id = os.path.join(app, 'var/lib/dbus/machine-id')
+    if os.path.isfile(dbus_id) and not os.path.islink(dbus_id):
+        found.append('/var/lib/dbus/machine-id')
+    note('machine', found)
+    found = []
+    if os.path.lexists(os.path.join(app, MIRROR)):
+        found.append('/' + MIRROR)
+    for walk_top, dirs, files in os.walk(app):
+        if walk_top == app:
+            dirs[:] = [d for d in dirs if d not in SKIPPED_TOPS]
+        found += [rel(os.path.join(walk_top, n)) for n in files if n.endswith('.deb')]
+    note('nvidia', found)
+
+    wanted = [s.lower().encode() for s in strings]
+    keys, hits, scanned = [], [], 0
+    for walk_top, dirs, files in os.walk(app):
+        if walk_top == app:
+            dirs[:] = [d for d in dirs if d not in SKIPPED_TOPS]
+        r = os.path.relpath(walk_top, app)
+        key_folder = any(r == k or r.startswith(k + '/') for k in KEY_FOLDERS)
+        for name in files:
+            p = os.path.join(walk_top, name)
+            low_name = rel(p).lower().encode()
+            hits += ['%s (in its name)' % rel(p) for w in wanted if w in low_name]
+            if os.path.islink(p) or not os.path.isfile(p) or os.path.getsize(p) > 256 * 2 ** 20:
+                continue
+            if not wanted and not key_folder:
+                continue
+            with open(p, 'rb') as f:
+                data = f.read()
+            scanned += 1
+            if key_folder and KEY_MARKER.search(data):
+                keys.append(rel(p))
+            if wanted:
+                low = data.lower()
+                hits += [rel(p) for w in wanted if w in low]
+    note('private-keys', keys)
+    note('strings', sorted(set(hits)) if wanted else [])
+    lines.append('%d files read; %d strings from --audit-strings (not listed here)' % (scanned, len(wanted)))
+    with open(report, 'w') as f:
+        f.write('nano26 release image audit, %s\n' % time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()))
+        f.write(''.join(line + '\n' for line in lines))
+        f.write('RELEASE_AUDIT=%s\n' % ('FAIL' if problems else 'PASS'))
+    for line in lines:
+        say('  ' + line)
+    return problems
+
+
+def release_outputs(where, app_manifest, args):
+    """Beside the image: its package manifest, NVIDIA's licence and SHA256SUMS; with --xz, the
+    compressed image too. Readable by anyone, owned by the account that ran sudo."""
+    base = re.sub(r'\.img$', '', where)
+    outputs = [where]
+    write_file(base + '.manifest.txt', app_manifest)
+    copy_file(args.nvidia_licence or path(NVIDIA_LICENCE), base + '.nvidia-licence.txt', 0o644)
+    outputs += [base + '.manifest.txt', base + '.nvidia-licence.txt', base + '.audit.txt']
+    if args.xz:
+        say('  compressing with xz (a while)')
+        with open(where + '.xz', 'wb') as out:
+            p = subprocess.run(['xz', '-T0', '-9', '-c', where], stdout=out)
+        if p.returncode:
+            raise Failed('xz exited with %d' % p.returncode)
+        outputs.append(where + '.xz')
+    sums = ''.join('%s  %s\n' % (sha256_file(p), os.path.basename(p)) for p in outputs if os.path.isfile(p))
+    write_file(os.path.join(os.path.dirname(where), 'SHA256SUMS'), sums)
+    for p in outputs + [os.path.join(os.path.dirname(where), 'SHA256SUMS')]:
+        if os.path.isfile(p):
+            os.chmod(p, 0o644)
+            if os.environ.get('SUDO_UID', '').isdigit() and os.environ.get('SUDO_GID', '').isdigit():
+                os.chown(p, int(os.environ['SUDO_UID']), int(os.environ['SUDO_GID']))
+    log.record(sums)
+    return outputs
+
+
+def release_stage1(source, target, args):
+    """The release image: as stage1() writes an image, then installed in an arm64
+    chroot, cleaned, checked and cut."""
+    info, parts = source
+    layout = target_layout(parts, target['bytes'])
+    disk_guid = str(uuid.uuid4())
+    layout[1]['uuid'] = str(uuid.uuid4())
+    source_disk = args.source_disk
+    source_app = '%s?offset=%d' % (source_disk, parts[1]['start'] * SECTOR)
+    where = target['image']
+    base = re.sub(r'\.img$', '', where)
+    m, mc = Mounts(), Mounts()      # the image's APP; the chroot's mounts in it
+    started = time.time()
+    created = False
+    try:
+        say('STEP 1/7 the image\'s partitions')
+        fd = os.open(where, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        created = True
+        try:
+            os.ftruncate(fd, target['bytes'])
+        finally:
+            os.close(fd)
+        write_table(where, info, layout, disk_guid)
+        copy_boot_partitions(source_disk, where, parts)
+        node = m.loop(where, layout[1]['start'] * SECTOR, layout[1]['size'] * SECTOR)
+        fs_uuid = make_app_filesystem(node, source_app)
+        app = '/run/nano26-convert/app'
+        os.makedirs(app, mode=0o700, exist_ok=True)
+        m.mount('-t', 'ext4', '-o', 'noatime', node, app)
+
+        say('STEP 2/7 Ubuntu 26.04 base')
+        ubuntu_base(app)
+        chroot_setup(app, mc)
+
+        say('STEP 3/7 Ubuntu\'s packages, downloaded (a while)')
+        download_packages(app)
+
+        say('STEP 4/7 the 5.10 kernel, the first start, stage 2 and the setup')
+        install_kernel(app, args.kernel, layout[1]['uuid'])
+        prepare_first_boot(app, fs_uuid)
+        prepare_stage2(app, RELEASE_REPO_FILES)
+        prepare_release(app, args)
+        release_identity(app)
+
+        say('STEP 5/7 installed in an arm64 chroot by nano26-first-boot (a long while under emulation)')
+        in_root(app, FIRST_BOOT)
+        if not os.path.isfile(os.path.join(app, STATE, 'first-boot.done')):
+            raise Failed('nano26-first-boot did not finish')
+        manifest = in_root(app, 'dpkg-query', '-W', '-f',
+                           '${Package}\\t${Version}\\t${source:Package}\\t${source:Version}\\n')
+        say('  %d packages installed' % len(manifest.splitlines()))
+
+        say('STEP 6/7 cleaned and checked for personal data')
+        mc.release()
+        release_scrub(app)
+        problems = release_audit(app, audit_strings(args.audit_strings) if args.audit_strings else [],
+                                 base + '.audit.txt')
+        m.release()
+        if problems:
+            raise Failed('the audit found %d problem%s (%s.audit.txt)' % (
+                len(problems), '' if len(problems) == 1 else 's', os.path.basename(base)))
+        say('  RELEASE_AUDIT=PASS')
+
+        say('STEP 7/7 the image cut to its contents')
+        size = cut_image(where, info, parts, layout, disk_guid)
+        say('  image cut to %s; its first start grows it to the card\'s end' % human(size))
+        hand_over(where, private=False)
+        outputs = release_outputs(where, manifest, args)
+        run('sync')
+        say('Written in %d min: %s' % ((time.time() - started) // 60, ', '.join(os.path.basename(p) for p in outputs)))
+        return True
+    except (Failed, OSError, subprocess.SubprocessError, urllib.error.URLError, KeyboardInterrupt) as e:
+        say('STOPPED: %s' % (str(e) or type(e).__name__))
+        mc.release()
+        m.release()
+        if created and not args.keep_failed:
+            for p in (where, where + '.sha256', where + '.xz'):
+                with contextlib.suppress(OSError):
+                    os.unlink(p)
+            say('  The unfinished image was deleted.')
+        return False
+    finally:
+        mc.release()
+        m.release()
+
+
+def main_release(args):
+    """--release-image: on a PC (or any Linux computer), from a JetPack 4.6.6 card image."""
+    global ROOT
+    say('nano26-convert: a release image of Ubuntu 26.04 on the 5.10 kernel')
+    c = Check()
+    c.result('root', os.geteuid() == 0 or ROOT != '/', 'uid %d' % os.geteuid())
+    if not args.source_disk:
+        c.result('source', False, 'give the JetPack 4.6.6 card image with --source-disk FILE (backup-card.sh\'s)')
+        source = None
+    elif not os.path.isfile(args.source_disk):
+        c.result('source', False, '%s is not an image file' % args.source_disk)
+        source = None
+    else:
+        source = check_source(c, args.source_disk)
+    m = Mounts()
+    if source and ROOT == '/' and os.geteuid() == 0:
+        try:
+            ROOT = mount_source_root(args.source_disk, source[1], m)
+        except (Failed, OSError) as e:
+            c.result('source', False, 'cannot mount its APP read-only: %s' % e)
+            source = None
+    if source:
+        check_l4t(c)
+    _, target = check_target_image(c, args.release_image, args.size)
+    if args.kernel:
+        check_kernel(c, args.kernel)
+    else:
+        c.result('kernel', False, 'give the 5.10 kernel with --kernel DIR (build-jp5-kernel.sh\'s out/)')
+    if source:
+        check_helpers(c)
+        check_stage2_inputs(c)
+    if args.kernel and source:
+        check_release_inputs(c, args)
+    check_clock(c)
+    if args.offline or args.skip_network_check:
+        say('CHECK network  SKIP  %s' % ('--offline' if args.offline else 'test run'))
+    else:
+        check_network(c, RELEASE_HOSTS)
+    if source and target and target['bytes'] and source[1][1]['start'] * SECTOR >= target['bytes']:
+        c.result('fit', False, 'the target is smaller than the boot partitions')
+    say('NANO26_CHECKS=%s%s' % ('FAIL ' if c.failed else 'PASS', ' '.join(c.failed)))
+    status = 1
+    if not c.failed:
+        print_release_plan(source, target, args)
+        if args.dry_run:
+            say('NANO26_DRY_RUN=DONE')
+            status = 0
+        elif not confirm(target, args):
+            say('Stopped: the name did not match. Nothing was written.')
+        elif release_stage1(source, target, args):
+            say()
+            say('The release image is ready: %s. Before publishing it, write it to a card,' % args.release_image)
+            say('start a Nano from it and go through the setup and stage 2 (docs/RELEASE_IMAGE.md).')
+            say('NANO26_RELEASE=DONE')
+            status = 0
+        else:
+            say('NANO26_RELEASE=FAIL')
+    m.release()
+    return status
+
+
+def main_fetch(args):
+    """--fetch-nvidia-mirror ROOT: stage 2's first step on a release card. NVIDIA's
+    packages into ROOT's MIRROR, checked as the converter checks them, with
+    NVIDIA's key from RELEASE_KEY, checked against fetch-r35-cuda.py's fingerprint."""
+    target = os.path.abspath(args.fetch_nvidia_mirror)
+    key = os.path.join(target, RELEASE_KEY)
+    say('nano26-convert: NVIDIA\'s packages for stage 2, into %s' % os.path.join(target, MIRROR))
+    try:
+        want = cuda12().fetch.KEY_FINGERPRINT
+        got = key_fingerprints(key) if os.path.isfile(key) else []
+        if not got or got[0] != want:
+            raise Failed('%s is not NVIDIA\'s Jetson key (%s, expected %s)' % (key, got[0] if got else 'unreadable', want))
+        # An earlier run's packages stay: download() keeps each one whose SHA-256
+        # matches, so a run stopped by the network does not start over. Its
+        # lists of what each step takes are made again.
+        shutil.rmtree(os.path.join(target, MIRROR, 'sets'), ignore_errors=True)
+        nvidia_packages(target, key)
+    except (Failed, OSError, subprocess.SubprocessError, urllib.error.URLError, ValueError) as e:
+        say('STOPPED: %s' % (str(e) or type(e).__name__))
+        say('NANO26_NVIDIA_MIRROR=FAIL')
+        return 1
+    say('NANO26_NVIDIA_MIRROR=DONE')
+    return 0
+
+
 def main():
     global ROOT
     ap = argparse.ArgumentParser(description=__doc__.split('\n\n')[0])
@@ -1657,6 +2185,9 @@ def main():
     group.add_argument('--list', action='store_true', help='list the disks that could be the new card')
     group.add_argument('--target', help='the new card, a whole disk such as /dev/sda')
     group.add_argument('--target-image', help='write an image file instead of a card')
+    group.add_argument('--release-image', help='on a PC: a release image for anyone, from the JetPack 4.6.6 '
+                                               'card image --source-disk names (docs/RELEASE_IMAGE.md)')
+    group.add_argument('--fetch-nvidia-mirror', metavar='ROOT', help=argparse.SUPPRESS)
     ap.add_argument('--size', type=parse_size,
                     help='the space --target-image is built in, such as 12G (default: the free space, up to 16 GiB); '
                          'the image is cut to its contents at the end')
@@ -1671,8 +2202,14 @@ def main():
                     help='name the new card jetson-nano')
     ap.add_argument('--no-copy-network', dest='copy_network', action='store_false',
                     help='leave out the saved network profiles (Wi-Fi passwords included)')
+    ap.add_argument('--nvidia-licence', help='--release-image: NVIDIA\'s licence for the boot partitions, '
+                                             'if the card image has none at ' + NVIDIA_LICENCE)
+    ap.add_argument('--audit-strings', help='--release-image: a file of words the image must not hold, one a line '
+                                            '(names, places, network names); kept out of the repository')
+    ap.add_argument('--xz', action='store_true', help='--release-image: also write IMAGE.xz')
+    ap.add_argument('--keep-failed', action='store_true', help=argparse.SUPPRESS)
     ap.add_argument('--root', default='/', help=argparse.SUPPRESS)
-    ap.add_argument('--source-disk', help=argparse.SUPPRESS)
+    ap.add_argument('--source-disk', help='--release-image: the JetPack 4.6.6 card image')
     ap.add_argument('--skip-network-check', action='store_true', help=argparse.SUPPRESS)
     ap.add_argument('--nvidia-test-plan', help=argparse.SUPPRESS)
     args = ap.parse_args()
@@ -1685,6 +2222,18 @@ def main():
         ap.error('--offline is for --dry-run only: the build needs the network')
     if args.kernel:
         args.kernel = os.path.abspath(args.kernel)
+    if args.fetch_nvidia_mirror:
+        return main_fetch(args)
+    if args.release_image:
+        if os.geteuid() == 0 and os.environ.get('NANO26_NS') != '1':
+            os.environ['NANO26_NS'] = '1'
+            os.execvp('unshare', ['unshare', '--mount', '--propagation', 'private', sys.executable,
+                                  os.path.abspath(sys.argv[0])] + sys.argv[1:])
+        record = open_record()
+        status = main_release(args)
+        if record:
+            print('Record: ' + record)
+        return status
 
     if args.list:
         found = disks()

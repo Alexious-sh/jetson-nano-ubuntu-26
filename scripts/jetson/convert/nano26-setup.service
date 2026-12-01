@@ -1,0 +1,27 @@
+# A release card's first start (docs/RELEASE_IMAGE.md): nano26-setup grows
+# the card, makes the SSH host keys and asks for an account, the hostname,
+# the time zone, Wi-Fi and NVIDIA's terms on the HDMI screen, before the login
+# prompt. nano26-first-boot enables it on a release image; it disables itself.
+[Unit]
+Description=nano26 first start: the card, the SSH keys and an account
+ConditionPathExists=/var/lib/nano26/first-boot.done
+ConditionPathExists=!/var/lib/nano26/setup.done
+After=systemd-remount-fs.service NetworkManager.service systemd-user-sessions.service
+Wants=NetworkManager.service
+Before=getty@tty1.service display-manager.service ssh.service nano26-stage2.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/lib/nano26/setup
+StandardInput=tty
+StandardOutput=tty
+# The questions' prompts (read -p) go to standard error: the console would be
+# the serial port, so they share the HDMI screen with the rest.
+StandardError=inherit
+TTYPath=/dev/tty1
+TTYReset=yes
+TTYVHangup=yes
+TimeoutStartSec=infinity
+
+[Install]
+WantedBy=multi-user.target

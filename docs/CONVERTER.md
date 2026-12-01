@@ -31,6 +31,9 @@ those steps and reuses those scripts' package lists and settings, which is
 why they are still here. *The owner* is the person whose Nano this is.
 Dates are 2026.
 
+A ready-to-flash release image, built by this converter on a PC, has its
+own plan: [RELEASE_IMAGE.md](RELEASE_IMAGE.md) (2026-11-30).
+
 ## Goal
 
 Someone with an original Jetson Nano 4GB developer kit and NVIDIA's own
