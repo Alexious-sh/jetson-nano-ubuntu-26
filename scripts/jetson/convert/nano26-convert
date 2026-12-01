@@ -2097,7 +2097,7 @@ def main_release(args):
     global ROOT
     say('nano26-convert: a release image of Ubuntu 26.04 on the 5.10 kernel')
     c = Check()
-    c.result('root', os.geteuid() == 0, 'uid %d' % os.geteuid())
+    c.result('root', os.geteuid() == 0 or ROOT != '/', 'uid %d' % os.geteuid())
     if not args.source_disk:
         c.result('source', False, 'give the JetPack 4.6.6 card image with --source-disk FILE (backup-card.sh\'s)')
         source = None
