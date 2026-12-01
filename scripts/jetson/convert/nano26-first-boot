@@ -15,6 +15,12 @@
 # extlinux.conf to the everyday entry and restarts into Ubuntu 26.04's own
 # systemd.
 #
+# On a release image (release=1 in /var/lib/nano26/settings) the converter
+# runs this in an arm64 chroot on the PC that builds the image, so it
+# installs the packages there; it creates no account, leaves the machine ID
+# empty and enables nano26-setup.service instead of stage 2: the person's
+# first start grows the card and asks for the account (docs/RELEASE_IMAGE.md).
+#
 # Every step can run again. If one fails, the screen and
 # /var/log/nano26/first-boot.log say which, and powering on again retries.
 # Outside PID 1 (a test in a chroot) it does the same but neither mounts
@@ -62,6 +68,7 @@ run() {
 }
 
 setting() { sed -n "s/^$1=//p" "$state/settings"; }
+release=$(setting release)
 
 # APP ends the card (the converter checked that on the JetPack 4 card), so it
 # can grow up to the backup GPT in the card's last 33 sectors. An image ends
@@ -185,6 +192,9 @@ PY
 [ "${count:-0}" -gt 0 ] || fail 'no Wi-Fi firmware matched'
 say "$count firmware files in place"
 
+if [ "$release" = 1 ]; then
+    say 'a release image: no account (the first start asks for one)'
+else
 say 'creating the accounts'
 users=0
 while IFS=: read -r user uid gid group gecos home groups; do
@@ -210,6 +220,7 @@ done < "$state/identity/accounts"
 if [ -s "$state/identity/shadow" ]; then
     run chpasswd --encrypted < "$state/identity/shadow"
 fi
+fi
 
 say 'time zone, locale and system settings'
 zone=$(setting zone)
@@ -227,12 +238,18 @@ while IFS= read -r line; do
 done < <(setting locale)
 grep -q '^LANG=' /etc/default/locale.new || printf 'LANG="C.UTF-8"\n' >> /etc/default/locale.new
 mv -f /etc/default/locale.new /etc/default/locale
-[ -s /etc/machine-id ] || run systemd-machine-id-setup
+# A release image's stays empty: each card makes its own on its first start.
+[ -s /etc/machine-id ] || [ "$release" = 1 ] || run systemd-machine-id-setup
 # A persistent journal, so a failed boot can be read afterwards.
 run install -d -m 2755 -o root -g systemd-journal /var/log/journal
 run systemctl set-default multi-user.target
 # Stage 2 sets graphical.target itself once the GPU stack passes.
-if [ -f /etc/systemd/system/nano26-stage2.service ]; then
+if [ "$release" = 1 ]; then
+    # nano26-setup asks for what systemd-firstboot would, and more; stage 2
+    # waits for the person to accept NVIDIA's terms there.
+    run systemctl enable nano26-setup.service
+    run systemctl mask systemd-firstboot.service
+elif [ -f /etc/systemd/system/nano26-stage2.service ]; then
     run systemctl enable nano26-stage2.service
 fi
 say "time zone $zone, $(grep '^LANG=' /etc/default/locale)"

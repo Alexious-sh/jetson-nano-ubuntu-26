@@ -29,6 +29,14 @@
 #                  add-u26-unity.sh's settings (zram swap is the converter's),
 #                  and LightDM enabled;
 #   video          probe-l4t-video.sh --installed r35, then r32, as the owner.
+# On a release card (release=1 in /var/lib/nano26/settings; docs/RELEASE_IMAGE.md)
+# the image holds no NVIDIA package, and a first step comes before these:
+#   nvidia-download  nano26-convert --fetch-nvidia-mirror: NVIDIA's packages
+#                  downloaded from NVIDIA into the mirror, checked as the
+#                  converter checks them (NVIDIA's key from
+#                  /usr/lib/nano26/keys), once the clock is synchronized.
+# nano26-setup or nano26-gpu-setup enable it after the person accepts NVIDIA's
+# terms, and set owner= to their account. That step needs the network.
 # A set's packages leave the mirror once the step that installs them passes.
 # Each step that passes is marked in /var/lib/nano26/stage2 and is not run
 # again. When one fails, the screen, the journal and
@@ -62,6 +70,7 @@ declare -A ABOUT=(
     [board]='the fan and the HDMI wake helper'
     [desktop]='the desktop settings: Xfce, Unity, LightDM on the GPU'
     [video]='checking both video converters through VIC'
+    [nvidia-download]="downloading NVIDIA's packages from NVIDIA (a few GB)"
 )
 state=/var/lib/nano26
 repo=/usr/lib/nano26/repo
@@ -151,6 +160,23 @@ drop_sets() {
 }
 
 # --- The steps.
+
+# A release card's: NVIDIA's packages from NVIDIA, as the converter downloads
+# them on JetPack 4. Signatures are checked against the clock, which starts at
+# the image's build time on a Nano without a clock battery: wait for network time.
+step_nvidia_download() {
+    local waited=0
+    if (( systemd )); then
+        until [[ $(timedatectl show -p NTPSynchronized --value 2> /dev/null) == yes ]] || (( waited >= 300 )); do
+            (( waited == 0 )) && say 'waiting for the network time (up to 5 min)'
+            sleep 5
+            waited=$((waited + 5))
+        done
+    fi
+    rm -rf "$mirror"
+    run python3 -I "$repo/scripts/jetson/convert/nano26-convert" --fetch-nvidia-mirror / || return 1
+    chown -R "$owner:$group" "$mirror"
+}
 
 step_l4t_build() {
     gather l4t "$build/l4t-inputs" || return 1
@@ -372,6 +398,10 @@ step_video() {
 
 # --- Before the steps.
 
+if [[ $(setting release) == 1 ]]; then
+    STEPS=(nvidia-download "${STEPS[@]}")
+fi
+
 say "starting on $(uname -r)"
 [ -f "$state/first-boot.done" ] || fail 'the first boot has not finished'
 owner=$(setting owner)
@@ -415,6 +445,7 @@ say 'finishing'
     printf "Records in %s's home: u26-r35-check, nano-cuda12-install, trt82-install, l4t-video-probe\n" "$owner"
 } >> "$report"
 rm -rf "$mirror" "$build" "$home/nano-trt82-package"
+rm -f /etc/motd.d/nano26-gpu-setup
 run apt-get clean || fail 'apt-get clean'
 run systemctl set-default graphical.target || fail 'could not make the desktop the default'
 run systemctl disable nano26-stage2.service || fail 'could not disable nano26-stage2.service'

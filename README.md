@@ -215,6 +215,7 @@ desktop.
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): what runs on the finished
   system, which JetPack each piece comes from, and why it takes three.
 - [docs/CONVERTER.md](docs/CONVERTER.md): the converter, step by step.
+- [docs/RELEASE_IMAGE.md](docs/RELEASE_IMAGE.md): a ready-to-flash image built by the same code, in progress (not yet started on a Nano or published).
 
 ## The kernel port
 
@@ -252,7 +253,7 @@ that showed it fixed), and each patch file opens with its own description.
 | [scripts/](scripts/README.md) | Everything else, by where it runs: on a converted Nano, on a PC (the kernel build, card backup and restore, model export), the two demos, and the probes used during the port |
 | [patches/jp5](patches/jp5/README.md) | The kernel port: 27 patches, the device tree, the config fragment |
 | [tests/](tests/README.md) | The converter's PC tests, and the small programs the checks run on the Nano (CUDA, OpenGL ES, Vulkan, TensorRT, video) |
-| [docs/](docs) | [Architecture](docs/ARCHITECTURE.md), [the converter](docs/CONVERTER.md), [safety](docs/SAFETY.md), [DeepStream](docs/DEEPSTREAM.md), [card backup](docs/BACKUP.md), [references](docs/REFERENCES.md), and the [write-up](https://igsova.github.io/jetson-nano-ubuntu-26/) (`docs/index.html`, published with GitHub Pages) |
+| [docs/](docs) | [Architecture](docs/ARCHITECTURE.md), [the converter](docs/CONVERTER.md), [the release image](docs/RELEASE_IMAGE.md), [safety](docs/SAFETY.md), [DeepStream](docs/DEEPSTREAM.md), [card backup](docs/BACKUP.md), [references](docs/REFERENCES.md), and the [write-up](https://igsova.github.io/jetson-nano-ubuntu-26/) (`docs/index.html`, published with GitHub Pages) |
 
 ## How it was made
 
