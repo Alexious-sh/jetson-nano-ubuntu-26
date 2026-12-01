@@ -1002,6 +1002,10 @@ def run(*cmd, **kw):
     quiet = kw.pop('quiet', False)
     ok = kw.pop('ok', (0,))
     log.record('$ ' + kw.pop('shown', ' '.join(cmd)))
+    # Never the terminal as input: apt-get, under qemu-user in the chroot and with
+    # sudo's terminal as its standard input, was stopped (state T) for hours.
+    if 'input' not in kw:
+        kw.setdefault('stdin', subprocess.DEVNULL)
     p = subprocess.run(list(cmd), stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                        universal_newlines=True, **kw)
     if p.stdout:

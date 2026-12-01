@@ -568,6 +568,11 @@ def main():
         print('%-34s %s' % ('GPT reader matches sfdisk', 'PASS' if ok else 'FAIL %s' % mismatched))
         if not ok:
             failures.append('gpt reader')
+        # the commands it runs never read the terminal (apt-get under qemu stopped on it)
+        stdin = mod.run('readlink', '/proc/self/fd/0').strip()
+        print('%-34s %s' % ('commands get /dev/null as input', 'PASS' if stdin == '/dev/null' else 'FAIL ' + stdin))
+        if stdin != '/dev/null':
+            failures.append('stdin')
         layout = mod.target_layout(parts, 63864569856)
         app = layout[1]
         total = 63864569856 // 512
