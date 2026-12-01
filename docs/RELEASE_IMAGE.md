@@ -1,9 +1,31 @@
-# A ready-to-flash release image (plan and recipe)
+# The ready-made image
 
-Status, 2026-11-30: written and tested on the PC only (host tests below, both
-passing; the image test built its image in 31 min). Not
-yet built from the reference card's backup, not yet booted on a Nano, and nothing
-published.
+Status, 2026-12-01: built from the reference card's backup on an x86 PC
+(10 to 11 minutes a build) and tested on the project's Nano. Written to a
+blank 32 GB card, it grew to the card, asked its questions on the HDMI
+screen, connected to Wi-Fi through a USB adapter, downloaded NVIDIA's
+packages (83, 3.6 GiB), built and checked the GPU stack with every check
+passing (1 h 40 min) and restarted into the desktop. Not yet tested: the
+headless start over SSH, Ethernet, and any Nano but the project's.
+
+The first real builds and starts found four faults. All four are fixed;
+the first three were tested again on the Nano, the fourth on the PC only
+(its test serves a download that stops halfway):
+
+- A build started from a terminal stopped for hours in step 5: apt-get,
+  under emulation, was suspended reading the terminal. Every command the
+  converter runs now reads `/dev/null`.
+- The audit found the builder's home folder in both device trees: NVIDIA's
+  device tree source records its own path (`nvidia,dtsfilename`).
+  `build-jp5-kernel.sh` now maps the paths to relative ones and fails if
+  any output names the build folder.
+- The first start's questions went to the serial console, not the HDMI
+  screen. `nano26-setup.service` now sends them to the screen.
+- One stalled read failed the 3.6 GiB download, and a retry started it
+  over. Each download now tries again (6 times, resuming where the server
+  allows), and a retry keeps the packages already downloaded and checked.
+
+How to use it: [README.md](../README.md#the-ready-made-image).
 
 The converter ([CONVERTER.md](CONVERTER.md)) turns someone's own JetPack
 4.6.6 card into this system. A release image skips that: the person writes
@@ -53,8 +75,11 @@ Inputs:
   hostnames and Wi-Fi network names the image must not hold, one a line.
   It stays outside the repository, which is public.
 - Root, `sfdisk`, `debugfs`, `losetup`, `xz`, about 40 GB free (estimate),
-  Ubuntu's servers, and on an x86 PC `qemu-user-static` registered with
-  binfmt_misc: Ubuntu's packages are installed in an arm64 chroot.
+  Ubuntu's servers, and on an x86 PC QEMU's arm64 emulator registered with
+  binfmt_misc (with the `F` flag): Ubuntu's packages are installed in an
+  arm64 chroot. On Ubuntu 26.04 the package is `qemu-user-binfmt`
+  (`qemu-user-static` on older releases);
+  `cat /proc/sys/fs/binfmt_misc/qemu-aarch64` shows `enabled` and its flags.
 
 ```bash
 sudo ./scripts/jetson/convert/nano26-convert --release-image OUT/nano26-2026.12.img \
@@ -111,8 +136,12 @@ Then, with an HDMI screen, a keyboard and Ethernet or Wi-Fi:
    packages into `/var/lib/nano26/mirror` with the converter's checks
    (signed indexes, NVIDIA's key checked against fetch-r35-cuda.py's
    fingerprint, each package against its index and the repository's pins).
-   Then the converter's stage 2 steps, about 70 min on the Nano
-   (2026-10-22), and a restart into the desktop.
+   Then the converter's stage 2 steps, and a restart into the desktop:
+   1 h 40 min in all on the project's Nano over Wi-Fi (2026-12-01), the
+   download included. A download that stalls is tried again; a step that
+   still fails is named on the screen, and
+   `sudo systemctl start nano26-stage2` (or a restart) carries on from it,
+   keeping what was downloaded.
 3. If they skip the terms, the card stays at the text login with SSH, and
    `sudo nano26-gpu-setup` does step 2 later.
 
@@ -124,10 +153,9 @@ left for `sudo nano26-gpu-setup`.
 ## Hosting
 
 GitHub Releases on the public repository take files up to 2 GiB each. The
-host test's image (2026-11-30, 803 Ubuntu packages, a stand-in kernel) was
-cut to 2.7 GiB and compressed with xz to 774 MiB; the real kernel's modules
-add to that, but it should stay well under 2 GiB. The first real build
-measures it.
+image built on 2026-12-01 (803 Ubuntu packages and the real kernel) was cut
+to 2.8 GiB, and xz compressed it to 385 MiB. Beside it go `SHA256SUMS`, the
+manifest, NVIDIA's licence for the boot partitions and the audit report.
 
 ## Testing
 
@@ -142,6 +170,8 @@ its table, boot partitions, outputs and what APP holds and does not, grows
 it as a 32 GB card and runs `nano26-setup` in its chroot, headless and then
 answered, and stage 2's first step without network. That is the logic only.
 
-Before publishing: build from the reference card's backup, write the image
-to the smallest 32 GB card at hand, and on the Nano go through the setup,
-stage 2 and the reference card's checks; and once more headless over SSH.
+On the Nano (2026-12-01), from the reference card's backup: a 32 GB card
+written with balenaEtcher, the setup answered on the screen, stage 2 to the
+desktop with every check in `/var/log/nano26/report.txt` passing; then,
+after the fixes above, the questions seen on the screen. Still to do: the
+download retry on the Nano, and once headless over SSH.
