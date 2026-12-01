@@ -316,6 +316,70 @@ def kernel_download_test(tmp, root, source, kernel):
            and not os.listdir(folder), error)
 
 
+def download_retry_test():
+    """download() retries a reset or stalled connection and a busy server (429,
+    5xx), and does not retry a SHA-256 mismatch or a refusal; no network, no waiting. (From pull request 1,
+    with urlopen as the stand-in, since download() now resumes in one function.)"""
+    import socket
+    import types
+    import urllib.error
+    mod = load_tool()
+    waits = []
+    mod.time = types.SimpleNamespace(sleep=waits.append)
+    body = b'a package\n'
+    digest = hashlib.sha256(body).hexdigest()
+
+    class Answer:
+        status, length = 200, None
+
+        def __init__(self):
+            self.left = body
+
+        def read(self, n):
+            block, self.left = self.left[:n], self.left[n:]
+            return block
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+    def attempts(errors, sha256=digest):
+        """download() against a urlopen that raises errors in turn, then answers."""
+        calls = []
+
+        def urlopen(req, **kw):
+            calls.append(req.full_url)
+            if len(calls) <= len(errors):
+                raise errors[len(calls) - 1]
+            return Answer()
+        real, mod.urllib.request.urlopen = mod.urllib.request.urlopen, urlopen
+        del waits[:]
+        with tempfile.TemporaryDirectory() as folder, contextlib.redirect_stdout(io.StringIO()):
+            try:
+                mod.download('https://example.invalid/p.deb', os.path.join(folder, 'p.deb'), sha256)
+                error = None
+            except Exception as e:  # reported by the caller
+                error = e
+            finally:
+                mod.urllib.request.urlopen = real
+        return len(calls), error
+
+    n, error = attempts([ConnectionResetError(104, 'Connection reset by peer'),
+                         urllib.error.URLError(ConnectionResetError(104, 'Connection reset by peer'))])
+    report('download retried after resets', n == 3 and error is None and len(waits) == 2, (n, error))
+    n, error = attempts([socket.timeout('timed out')] * mod.DOWNLOAD_TRIES)
+    report('download gives up after its tries', n == mod.DOWNLOAD_TRIES and isinstance(error, OSError), (n, error))
+    n, error = attempts([], sha256='0' * 64)
+    report('SHA-256 mismatch not retried', n == 1 and isinstance(error, mod.Failed), (n, error))
+    n, error = attempts([urllib.error.HTTPError('https://example.invalid/p.deb', 403, 'Forbidden', {}, None)])
+    report('HTTP 403 not retried', n == 1 and isinstance(error, urllib.error.HTTPError), (n, error))
+    n, error = attempts([urllib.error.HTTPError('https://example.invalid/p.deb', code, 'Busy', {}, None)
+                         for code in (429, 503)])
+    report('HTTP 429 and 503 retried', n == 3 and error is None and len(waits) == 2, (n, error))
+
+
 def load_file(path, name):
     spec = importlib.util.spec_from_file_location(name, path)
     module = importlib.util.module_from_spec(spec)
@@ -720,6 +784,7 @@ def main():
                                                    '--kernel', k_old), 1,
                ['Image is not a 5.10.216-tegra arm64 kernel', 'no modules for 5.10.216-tegra'])
         kernel_download_test(tmp, root, source, kernel)
+        download_retry_test()
 
         # failures from the Nano's side, each in a copy of the stand-in
         def variant(label, change, code, present):
