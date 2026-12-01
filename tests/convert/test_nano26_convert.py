@@ -573,6 +573,12 @@ def main():
         print('%-34s %s' % ('commands get /dev/null as input', 'PASS' if stdin == '/dev/null' else 'FAIL ' + stdin))
         if stdin != '/dev/null':
             failures.append('stdin')
+        # the first start's questions (read -p, on standard error) reach the HDMI screen
+        unit = open(os.path.join(os.path.dirname(TOOL), 'nano26-setup.service')).read()
+        ok = re.search(r'^StandardError=(inherit|tty)$', unit, re.M) is not None
+        print('%-34s %s' % ('setup questions on the screen', 'PASS' if ok else 'FAIL'))
+        if not ok:
+            failures.append('setup stderr')
         layout = mod.target_layout(parts, 63864569856)
         app = layout[1]
         total = 63864569856 // 512
