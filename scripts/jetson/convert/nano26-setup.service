@@ -15,7 +15,9 @@ Type=oneshot
 ExecStart=/usr/lib/nano26/setup
 StandardInput=tty
 StandardOutput=tty
-StandardError=journal+console
+# The questions' prompts (read -p) go to standard error: the console would be
+# the serial port, so they share the HDMI screen with the rest.
+StandardError=inherit
 TTYPath=/dev/tty1
 TTYReset=yes
 TTYVHangup=yes
