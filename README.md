@@ -115,8 +115,9 @@ Untested:
   under Ubuntu 26.04 at an earlier stage, still on the old kernel (talker
   and listener, `ros2 doctor` 5 of 5); it has not been installed again
   since the move to 5.10.
-- Any other board: the A02 carrier, the 2GB Nano and the eMMC module. The
-  converter refuses them.
+- The 2GB Nano has a selectable device-tree profile for
+  `nvidia,p3542-0000+p3448-0003`, but it has not been tested on hardware.
+  The A02 carrier and eMMC module are still refused.
 
 ## Is it safe?
 
@@ -151,11 +152,14 @@ Treat it as an experiment: use a card you can afford to rewrite, and
 There are two ways. The ready-made image is the quick one; the converter
 builds the same system from your own JetPack card.
 
-Either way you need a Jetson Nano 4GB on the B01 carrier board (two camera
-connectors), a microSD card of 32 GB or more that you can erase, a computer
-with a card reader and [balenaEtcher](https://etcher.balena.io/), and on the
-Nano an HDMI screen, a USB keyboard and internet: a USB Wi-Fi adapter
-(tested) or Ethernet (never tested, see above).
+The ready-made image is for the tested Jetson Nano 4GB on the B01 carrier
+board (two camera connectors). For the converter route, a device-tree
+profile is also available for the 2GB developer kit
+(`nvidia,p3542-0000+p3448-0003`), but it has not been tested on hardware.
+Both routes need a microSD card of 32 GB or more that you can erase, a
+computer with a card reader and [balenaEtcher](https://etcher.balena.io/),
+and on the Nano an HDMI screen, a USB keyboard and internet: a USB Wi-Fi
+adapter (tested) or Ethernet (never tested, see above).
 
 ### The ready-made image
 
@@ -241,7 +245,11 @@ JetPack, write NVIDIA's image to the card again.
    into a 6 GB image (estimate). The image holds your password hash, SSH
    keys and Wi-Fi passwords, so keep it to yourself. The kernel it would
    download is not published yet: add `--kernel DIR` with a kernel built by
-   [build-jp5-kernel.sh](scripts/host/build-jp5-kernel.sh).
+   [build-jp5-kernel.sh](scripts/host/build-jp5-kernel.sh). On a Linux PC,
+   build for the 2GB board with
+   `bash scripts/host/build-jp5-kernel.sh --board 2gb`; the 4GB B01 profile
+   remains the default. The converter detects the board compatible and
+   installs its matching tree.
 
 3. **Copy it to your computer:**
 

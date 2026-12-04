@@ -18,8 +18,9 @@ In short:
   before it is used, and comes from its publisher: Ubuntu, NVIDIA, and this
   repository for the kernel.
 - **It has run on one board.** A Jetson Nano 4GB developer kit with the B01
-  carrier. The converter refuses any other board. Treat it as an
-  experiment and use a card you can afford to rewrite.
+  carrier. A 2GB Nano device-tree profile is available, but has not been
+  tested on hardware. Other boards are refused. Treat it as an experiment
+  and use a card you can afford to rewrite.
 
 ## What gets written, and what never does
 
@@ -154,8 +155,9 @@ included), the time zone and the locale. Home folders are not copied.
 prints the whole plan without writing anything. The converter stops unless
 all of these hold:
 
-- the board is a Nano 4GB developer kit on the B01 carrier. The A02 carrier,
-  the 2GB Nano and eMMC modules are refused until someone tests them;
+- the board is either the tested Nano 4GB B01 (`nvidia,p3449-0000-b00+p3448-0000-b00`)
+  or the untested Nano 2GB (`nvidia,p3542-0000+p3448-0003`), and the matching
+  kernel device tree is provided. The A02 carrier and eMMC modules are refused;
 - the system is JetPack 4.6.6 (L4T R32.7.6) with NVIDIA's bootloader
   package at the same version, booted from the SD card;
 - NVIDIA's apt key on the card has the pinned fingerprint;
@@ -209,8 +211,8 @@ Tested only on a PC:
 
 Not tested:
 
-- Any other board, carrier or module. Any card other than the three used
-  here.
+- The Nano 2GB profile, any other board, carrier or module. Any card other
+  than the three used here.
 - A conversion by anyone other than the author. Until others have run it,
   assume you may be the first to find a problem.
 - The converter since the repository was reorganised for publication: the

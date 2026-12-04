@@ -36,8 +36,9 @@ own plan: [RELEASE_IMAGE.md](RELEASE_IMAGE.md) (2026-11-30).
 
 ## Goal
 
-Someone with an original Jetson Nano 4GB developer kit and NVIDIA's own
-JetPack 4.6 card runs one command and ends up with what the reference card runs today:
+Someone with an original Jetson Nano 4GB developer kit or the 2GB Nano and
+NVIDIA's own JetPack 4.6 card runs one command and ends up with what the
+reference card runs today:
 
 - Ubuntu 26.04 with its own systemd, on JetPack 5's 5.10 kernel with this
   repository's patches;
@@ -108,10 +109,12 @@ a working fallback: putting it back is the recovery.
 
 It refuses to start unless all of these hold:
 
-- the board is a Nano 4GB SD developer kit: device tree compatible
-  `nvidia,p3449-0000-b00+p3448-0000-b00`, the B01 carrier, which is the only
-  one tested. The A02 carrier, the 2GB Nano and the eMMC module are
-  refused until someone tests them;
+- the board is either the tested Nano 4GB B01 SD developer kit
+  (`nvidia,p3449-0000-b00+p3448-0000-b00`) or the untested Nano 2GB
+  (`nvidia,p3542-0000+p3448-0003`). The converter detects the compatible
+  and requires the matching kernel device tree. Build the latter with
+  `bash scripts/host/build-jp5-kernel.sh --board 2gb`; the 4GB B01 profile
+  is the default. The A02 carrier and eMMC module remain unsupported;
 - the running system is L4T R32.7.6 (JetPack 4.6.6), including NVIDIA's
   bootloader package, so the board's boot firmware matches what was tested;
 - it runs as root, booted from the SD card (`mmcblk0`), with internet
@@ -438,9 +441,10 @@ before the Vulkan check.
 - **The kernel release.** The converter downloads the kernel from a release
   of this repository, with its SHA-256 pinned in the converter. Until that
   release is published it needs `--kernel DIR`.
-- **A02 carrier boards, the 2GB Nano and the eMMC module.** The device tree
-  is the B01 carrier's, and the converter refuses the others until someone
-  tests them.
+- **The Nano 2GB on hardware.** A device-tree profile is now built from
+  NVIDIA's R32.7.6 P3542/P3448-0003 description and selected by compatible,
+  but it has not been booted or measured on a real 2GB board. The A02 carrier
+  and eMMC module remain unsupported.
 - **A ready-made image.** Planned as a later step, built by the same code,
   and not made yet. Publishing one would redistribute Ubuntu's and NVIDIA's
   files, which their terms would have to allow; the converter avoids that
