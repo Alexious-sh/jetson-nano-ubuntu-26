@@ -185,3 +185,6 @@ Every claim above was tested on one Jetson Nano 4GB (B01 carrier). The
 kernel port's records, with dates and numbers, are in
 [patches/jp5/NOTES.md](../patches/jp5/NOTES.md); the checks themselves are in
 [tests/](../tests/README.md) and can be run again on a converted Nano.
+The converter also has an experimental device-tree profile for the Nano
+2GB (`nvidia,p3542-0000+p3448-0003`), but it has not been booted on that
+hardware.
