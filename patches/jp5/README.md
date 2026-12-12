@@ -242,16 +242,16 @@ the working tree and build output in a persistent Linux Docker volume at
 `/build-cache`, rather than the host-mounted repository. Allow at least 14 GB
 of free Docker storage.
 
-Build and pack the selected board profile from the repository root:
+Build and pack from the repository root (the device trees of both boards are
+built in the same run):
 
 ```bash
-bash scripts/host/build-jp5-kernel.sh --board 2gb /build-cache/jp5
+bash scripts/host/build-jp5-kernel.sh /build-cache/jp5
 mkdir -p artifacts/kernel-bundles
 bash scripts/host/pack-jp5-kernel.sh /build-cache/jp5/out artifacts/kernel-bundles
 ```
 
-Omit `--board 2gb` for the default 4GB B01 board. The packed `.tar.xz` and
-its `.sha256` file are written under the ignored `artifacts/` directory, so
+The packed `.tar.xz` and its `.sha256` file are written under the ignored `artifacts/` directory, so
 they can be copied to the Nano from the host.
 
 The dev container requests `linux/amd64` to match the tested build host.
@@ -265,8 +265,7 @@ On an x86-64 Ubuntu PC, as an ordinary user:
 ```bash
 sudo apt install gcc-13-aarch64-linux-gnu binutils-aarch64-linux-gnu gcc-13 \
   make bc bison flex libssl-dev kmod git python3
-bash scripts/host/build-jp5-kernel.sh                  # 4GB B01, default; into artifacts/jp5
-bash scripts/host/build-jp5-kernel.sh --board 2gb      # 2GB P3542/P3448-0003 profile
+bash scripts/host/build-jp5-kernel.sh                  # both boards' trees; into artifacts/jp5
 bash scripts/host/pack-jp5-kernel.sh artifacts/jp5/out DEST_DIR
 ```
 
