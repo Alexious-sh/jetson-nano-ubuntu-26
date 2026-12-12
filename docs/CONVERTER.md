@@ -301,9 +301,11 @@ allows only for files the account owns).
 
 A set's packages leave the mirror as soon as the step that installs them
 passes, which keeps the card's free space up for the CUDA 12 build (its
-builder wants 12 GB free). Each step that passes is marked and not run
-again. If one fails, the service stops there and leaves the text login (and
-SSH) with the log and the report; it runs again at the next boot, or with
+builder wants 12 GB free). Its package-compression scratch files go under
+the build folder too, rather than into `/tmp`, which may be a small tmpfs.
+Each step that passes is marked and not run again. If one fails, the service
+stops there and leaves the text login (and SSH) with the log and the report;
+it runs again at the next boot, or with
 `sudo systemctl start nano26-stage2`, from that step.
 
 ## What it reuses

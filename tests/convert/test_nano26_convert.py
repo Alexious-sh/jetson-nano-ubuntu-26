@@ -417,6 +417,36 @@ def load_file(path, name):
     return module
 
 
+def cuda12_build_tmpdir_test(tmp):
+    """CUDA package compression must not use a possibly small /tmp tmpfs."""
+    builder = load_file(
+        os.path.join(REPO, 'scripts/host/build-nano-cuda12-debs.py'), 'cuda12_tmpdir_test')
+    work = Path(tmp) / 'cuda12-compress-work'
+    root = work / 'stage' / 'nano-cuda12'
+    out = work / 'debs'
+    (root / 'DEBIAN').mkdir(parents=True)
+    out.mkdir()
+
+    class Stage:
+        epoch = 0
+
+        def __init__(self):
+            self.work = work
+
+        def root(self, _package):
+            return root
+
+    calls = []
+    check_call = builder.subprocess.check_call
+    builder.subprocess.check_call = lambda command, **kwargs: calls.append((command, kwargs['env']))
+    try:
+        builder.build_deb(Stage(), 'nano-cuda12', '12.6+u26.1', out)
+    finally:
+        builder.subprocess.check_call = check_call
+    ok = len(calls) == 1 and calls[0][1].get('TMPDIR') == str(work)
+    report('CUDA package scratch uses build storage', ok, calls[0][1].get('TMPDIR') if calls else 'no call')
+
+
 def mirror_test(tmp, root, plan):
     """The converter's NVIDIA step against the stand-ins, and what stage 2's
     builders need from the copy it saves."""
@@ -906,6 +936,7 @@ def main():
             failures.append('record')
 
         mirror_test(tmp, root, plan)
+        cuda12_build_tmpdir_test(tmp)
         stage2_settings_test()
         release_test(tmp, root, source, kernel)
     finally:
