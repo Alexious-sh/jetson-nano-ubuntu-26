@@ -239,8 +239,7 @@ On an x86-64 Ubuntu PC, as an ordinary user:
 ```bash
 sudo apt install gcc-13-aarch64-linux-gnu binutils-aarch64-linux-gnu gcc-13 \
   make bc bison flex libssl-dev kmod git python3
-bash scripts/host/build-jp5-kernel.sh                  # 4GB B01, default; into artifacts/jp5
-bash scripts/host/build-jp5-kernel.sh --board 2gb      # 2GB P3542/P3448-0003 profile
+bash scripts/host/build-jp5-kernel.sh                  # both boards' trees; into artifacts/jp5
 bash scripts/host/pack-jp5-kernel.sh artifacts/jp5/out DEST_DIR
 ```
 

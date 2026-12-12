@@ -112,9 +112,8 @@ It refuses to start unless all of these hold:
 - the board is either the tested Nano 4GB B01 SD developer kit
   (`nvidia,p3449-0000-b00+p3448-0000-b00`) or the untested Nano 2GB
   (`nvidia,p3542-0000+p3448-0003`). The converter detects the compatible
-  and requires the matching kernel device tree. Build the latter with
-  `bash scripts/host/build-jp5-kernel.sh --board 2gb`; the 4GB B01 profile
-  is the default. The A02 carrier and eMMC module remain unsupported;
+  and requires the matching kernel device tree;
+  `build-jp5-kernel.sh` builds both boards' trees in every run. The A02 carrier and eMMC module remain unsupported;
 - the running system is L4T R32.7.6 (JetPack 4.6.6), including NVIDIA's
   bootloader package, so the board's boot firmware matches what was tested;
 - it runs as root, booted from the SD card (`mmcblk0`), with internet

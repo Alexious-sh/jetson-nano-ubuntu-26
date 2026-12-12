@@ -2,8 +2,10 @@
 # Build the JetPack 5 (L4T R35.6) 5.10 kernel, modules and device trees for
 # the Jetson Nano (patches/jp5/README.md), on an x86-64 Ubuntu PC.
 #
-#   bash scripts/host/build-jp5-kernel.sh [--board 4gb-b01|2gb] [WORK_DIR]
+#   bash scripts/host/build-jp5-kernel.sh [WORK_DIR]
 #
+# Device trees for every supported board (Nano 4GB B01 and Nano 2GB) are built
+# in the same run; nano26-convert picks the one matching the board it runs on.
 # WORK_DIR defaults to artifacts/jp5 in this repository. Sources are fetched at
 # pinned commits, patched with patches/jp5, and the result goes to
 # WORK_DIR/out with SHA256SUMS. Needs about 14 GB free on a case-sensitive
@@ -13,48 +15,31 @@
 # Runs as the ordinary user; touches nothing outside WORK_DIR.
 set -euo pipefail
 
-board=4gb-b01
 work_arg=
 while [[ $# -gt 0 ]]; do
     case $1 in
-        --board)
-            [[ $# -ge 2 ]] || { printf 'Usage: %s [--board 4gb-b01|2gb] [WORK_DIR]\n' "$0" >&2; exit 2; }
-            board=$2
-            shift 2 ;;
-        --board=*)
-            board=${1#--board=}
-            shift ;;
         --help)
-            printf 'Usage (not as root): %s [--board 4gb-b01|2gb] [WORK_DIR]\n' "$0"
+            printf 'Usage (not as root): %s [WORK_DIR]\n' "$0"
             exit 0 ;;
         -*)
-            printf 'Unknown option: %s\nUsage: %s [--board 4gb-b01|2gb] [WORK_DIR]\n' "$1" "$0" >&2
+            printf 'Unknown option: %s\nUsage: %s [WORK_DIR]\n' "$1" "$0" >&2
             exit 2 ;;
         *)
-            [[ -z $work_arg ]] || { printf 'Usage: %s [--board 4gb-b01|2gb] [WORK_DIR]\n' "$0" >&2; exit 2; }
+            [[ -z $work_arg ]] || { printf 'Usage: %s [WORK_DIR]\n' "$0" >&2; exit 2; }
             work_arg=$1
             shift ;;
     esac
 done
-case $board in
-    4gb-b01)
-        board_compatible=nvidia,p3449-0000-b00+p3448-0000-b00
-        board_prefix=tegra210-p3448-0000-p3449-0000-b00
-        native_dts=nvidia/platform/t210/porg/kernel-dts/tegra210-p3448-0000-p3449-0000-b00.dts
-        board_cpp=() ;;
-    2gb)
-        board_compatible=nvidia,p3542-0000+p3448-0003
-        board_prefix=tegra210-p3448-0003-p3542-0000
-        native_dts=nvidia/platform/t210/batuu/kernel-dts/tegra210-p3448-0003-p3542-0000.dts
-        board_cpp=(-DNANO26_2GB) ;;
-    *)
-        printf 'Unknown board profile: %s (choose 4gb-b01 or 2gb)\n' "$board" >&2
-        exit 2 ;;
-esac
 if [[ $EUID == 0 ]]; then
-    printf 'Usage (not as root): %s [--board 4gb-b01|2gb] [WORK_DIR]\n' "$0" >&2
+    printf 'Usage (not as root): %s [WORK_DIR]\n' "$0" >&2
     exit 2
 fi
+# The boards: NAME|compatible|file prefix|NVIDIA's R32 board tree|cpp define.
+# nano26-convert's BOARDS lists the same file names and compatible strings.
+boards=(
+    '4gb-b01|nvidia,p3449-0000-b00+p3448-0000-b00|tegra210-p3448-0000-p3449-0000-b00|nvidia/platform/t210/porg/kernel-dts/tegra210-p3448-0000-p3449-0000-b00.dts|'
+    '2gb|nvidia,p3542-0000+p3448-0003|tegra210-p3448-0003-p3542-0000|nvidia/platform/t210/batuu/kernel-dts/tegra210-p3448-0003-p3542-0000.dts|-DNANO26_2GB'
+)
 repo=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)
 work=$(realpath -m -- "${work_arg:-$repo/artifacts/jp5}")
 patches=$repo/patches/jp5
@@ -192,33 +177,40 @@ dt_includes=(
     -I "$dts/nvidia/include"
     -I "$patches"
 )
-cpp -nostdinc -undef -D__DTS__ -DLINUX_VERSION=510 -x assembler-with-cpp \
-    -fmacro-prefix-map="$dts/"=linux-tegra-4.9/ \
-    "${dt_includes[@]}" "$dts/$native_dts" > "$work/dt/$board-native.pre.dts"
-"$kbuild/scripts/dtc/dtc" -I dts -O dtb -o "$work/dt/$board-native.dtb" \
-    "$work/dt/$board-native.pre.dts" 2> "$logs/dtc-$board-native.log"
 emc_phandle() {
     "$kbuild/scripts/dtc/dtc" -I dtb -O dts "$1" 2>/dev/null |
         awk '/^\texternal-memory-controller@7001b000 \{/ { p = 1 }
              p && /^\t\tphandle = / && !v { v = $3 } END { print v }'
 }
-reference_emc_phandle=$(emc_phandle "$work/dt/$board-native.dtb")
-[[ -n $reference_emc_phandle ]] || { printf 'No EMC phandle in %s\n' "$native_dts" >&2; exit 4; }
-if [[ $board == 4gb-b01 && $reference_emc_phandle != '<0x21>;' ]]; then
-    printf 'B01 source EMC node phandle %s, not 0x21\n' "$reference_emc_phandle" >&2
-    exit 4
-fi
-for variant in r35 r35-gpu-smmu; do
-    name=$board_prefix-$variant
-    source_name=tegra210-p3448-0000-p3449-0000-b00-$variant
-    # NVIDIA's device tree sets nvidia,dtsfilename from __FILE__: without the
-    # prefix maps it holds this computer's path to the source, home folder and all.
+declare -A board_compatible_of=() board_emc_of=()  # dtb name: compatible, reference EMC phandle
+for entry in "${boards[@]}"; do
+    IFS='|' read -r board board_compatible board_prefix native_dts board_cpp <<< "$entry"
     cpp -nostdinc -undef -D__DTS__ -DLINUX_VERSION=510 -x assembler-with-cpp \
-        -fmacro-prefix-map="$dts/"=linux-tegra-4.9/ -fmacro-prefix-map="$patches/"=patches/jp5/ \
-        "${board_cpp[@]}" "${dt_includes[@]}" \
-        "$patches/$source_name.dts" > "$work/dt/$name.pre.dts"
-    "$kbuild/scripts/dtc/dtc" -I dts -O dtb -@ -o "$out/dtb/$name.dtb" \
-        "$work/dt/$name.pre.dts" 2> "$logs/dtc-$variant.log"
+        -fmacro-prefix-map="$dts/"=linux-tegra-4.9/ \
+        "${dt_includes[@]}" "$dts/$native_dts" > "$work/dt/$board-native.pre.dts"
+    "$kbuild/scripts/dtc/dtc" -I dts -O dtb -o "$work/dt/$board-native.dtb" \
+        "$work/dt/$board-native.pre.dts" 2> "$logs/dtc-$board-native.log"
+    reference_emc_phandle=$(emc_phandle "$work/dt/$board-native.dtb")
+    [[ -n $reference_emc_phandle ]] || { printf 'No EMC phandle in %s\n' "$native_dts" >&2; exit 4; }
+    if [[ $board == 4gb-b01 && $reference_emc_phandle != '<0x21>;' ]]; then
+        printf 'B01 source EMC node phandle %s, not 0x21\n' "$reference_emc_phandle" >&2
+        exit 4
+    fi
+    for variant in r35 r35-gpu-smmu; do
+        name=$board_prefix-$variant
+        source_name=tegra210-p3448-0000-p3449-0000-b00-$variant
+        # NVIDIA's device tree sets nvidia,dtsfilename from __FILE__: without the
+        # prefix maps it holds this computer's path to the source, home folder and all.
+        # (${board_cpp:+...} adds the board's cpp define, if it has one.)
+        cpp -nostdinc -undef -D__DTS__ -DLINUX_VERSION=510 -x assembler-with-cpp \
+            -fmacro-prefix-map="$dts/"=linux-tegra-4.9/ -fmacro-prefix-map="$patches/"=patches/jp5/ \
+            ${board_cpp:+"$board_cpp"} "${dt_includes[@]}" \
+            "$patches/$source_name.dts" > "$work/dt/$name.pre.dts"
+        "$kbuild/scripts/dtc/dtc" -I dts -O dtb -@ -o "$out/dtb/$name.dtb" \
+            "$work/dt/$name.pre.dts" 2> "$logs/dtc-$board-$variant.log"
+        board_compatible_of[$name.dtb]=$board_compatible
+        board_emc_of[$name.dtb]=$reference_emc_phandle
+    done
 done
 
 printf '== Checking outputs\n'
@@ -231,16 +223,23 @@ cp "$kbuild/System.map" "$out/System.map-$release"
 grep -qaF "Linux version $release " "$out/Image"
 vermagic=$(modinfo -F vermagic "$(find "$out/modules" -name nvgpu.ko)")
 [[ $vermagic == "$release SMP preempt mod_unload modversions aarch64" ]]
-python3 -I - "$out/dtb" "$board_compatible" <<'PY'
+# Every device tree: a valid blob that names its own board (no other board's).
+for name in "${!board_compatible_of[@]}"; do printf '%s %s\n' "$name" "${board_compatible_of[$name]}"; done |
+    python3 -I -c '
 import struct, sys
 from pathlib import Path
-for path in sorted(Path(sys.argv[1]).glob('*.dtb')):
-    data = path.read_bytes()
-    magic, size = struct.unpack('>II', data[:8])
-    assert magic == 0xd00dfeed and size == len(data), path
-    assert sys.argv[2].encode() in data, path
-    print(f'{path.name}: {size} bytes')
-PY
+out = Path(sys.argv[1])
+want = dict(line.split() for line in sys.stdin)
+assert sorted(p.name for p in out.glob("*.dtb")) == sorted(want), sorted(want)
+for name, compatible in sorted(want.items()):
+    data = (out / name).read_bytes()
+    magic, size = struct.unpack(">II", data[:8])
+    assert magic == 0xd00dfeed and size == len(data), name
+    assert compatible.encode() in data, name
+    for other in set(want.values()) - {compatible}:
+        assert other.encode() not in data, (name, other)
+    print(f"{name}: {size} bytes")
+' "$out/dtb"
 # No output names where it was built: a release image carries them (its audit
 # looks for the builder's names too, docs/RELEASE_IMAGE.md).
 for path in "$repo" "$work"; do
@@ -250,18 +249,21 @@ for path in "$repo" "$work"; do
     fi
 done
 # U-Boot copies the bootloader's trained EMC node only when its phandle
-# matches. Check each build against its native R32 board tree; B01 stays 0x21.
+# matches. Check each build against its own board's native R32 tree; B01 stays 0x21.
 for dtb in "$out"/dtb/*.dtb; do
     emc_node_phandle=$(emc_phandle "$dtb")
-    if [[ $emc_node_phandle != "$reference_emc_phandle" ]]; then
-        printf '%s: EMC node phandle %s, differs from %s (%s)\n' \
-            "${dtb##*/}" "$emc_node_phandle" "$board" "$reference_emc_phandle" >&2
+    if [[ $emc_node_phandle != "${board_emc_of[${dtb##*/}]}" ]]; then
+        printf '%s: EMC node phandle %s, differs from its native board tree (%s)\n' \
+            "${dtb##*/}" "$emc_node_phandle" "${board_emc_of[${dtb##*/}]}" >&2
         exit 4
     fi
 done
 {
     printf 'release=%s\n' "$release"
-    printf 'board=%s (%s)\n' "$board" "$board_compatible"
+    for entry in "${boards[@]}"; do
+        IFS='|' read -r board board_compatible _ <<< "$entry"
+        printf 'board=%s (%s)\n' "$board" "$board_compatible"
+    done
     printf 'kernel=%s %s\n' "$kernel_url" "$kernel_commit"
     printf 'device_tree=%s %s\n' "$dt_url" "$dt_commit"
     printf 'patches:\n'

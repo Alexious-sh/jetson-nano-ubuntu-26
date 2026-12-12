@@ -245,11 +245,9 @@ JetPack, write NVIDIA's image to the card again.
    into a 6 GB image (estimate). The image holds your password hash, SSH
    keys and Wi-Fi passwords, so keep it to yourself. The kernel it would
    download is not published yet: add `--kernel DIR` with a kernel built by
-   [build-jp5-kernel.sh](scripts/host/build-jp5-kernel.sh). On a Linux PC,
-   build for the 2GB board with
-   `bash scripts/host/build-jp5-kernel.sh --board 2gb`; the 4GB B01 profile
-   remains the default. The converter detects the board compatible and
-   installs its matching tree.
+   [build-jp5-kernel.sh](scripts/host/build-jp5-kernel.sh). The script builds
+   the device trees of both the 4GB B01 and the 2GB board; the converter
+   detects the board compatible and installs the matching tree.
 
 3. **Copy it to your computer:**
 
