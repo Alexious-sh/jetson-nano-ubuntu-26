@@ -1,0 +1,12 @@
+{
+  "name": "Jetson Nano kernel build (Ubuntu 24.04)",
+  "image": "mcr.microsoft.com/devcontainers/base:ubuntu-24.04",
+  "runArgs": [
+    "--platform=linux/amd64"
+  ],
+  "postCreateCommand": "sudo apt-get update && sudo apt-get install -y --no-install-recommends bc bison binutils-aarch64-linux-gnu ca-certificates coreutils cpp findutils flex gcc gcc-13 gcc-13-aarch64-linux-gnu git kmod libssl-dev make perl python3 xz-utils && sudo rm -rf /var/lib/apt/lists/*",
+  "remoteUser": "vscode",
+  "mounts": [
+    "source=${localWorkspaceFolderBasename}-jp5-build,target=/build-cache,type=volume"
+  ]
+}

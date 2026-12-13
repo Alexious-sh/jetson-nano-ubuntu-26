@@ -103,7 +103,7 @@ packages, beside the converted system ([docs/DEEPSTREAM.md](../docs/DEEPSTREAM.m
 
 | Script | What it does |
 | --- | --- |
-| `build-jp5-kernel.sh` | Builds the 5.10 kernel, modules and device trees from pinned sources and [patches/jp5](../patches/jp5/README.md) |
+| `build-jp5-kernel.sh` | Builds the 5.10 kernel, modules and device trees from pinned sources and [patches/jp5](../patches/jp5/README.md); the repo's Ubuntu dev container is an option on non-Linux hosts |
 | `pack-jp5-kernel.sh` | Packs that build into the one file the converter downloads |
 | `backup-card.sh`, `restore-card.sh`, `verify-card.py`, `prepare-smaller-image.py` | Card backups, verified byte for byte ([docs/BACKUP.md](../docs/BACKUP.md)) |
 | `survey-r35-gpu-archs.py`, `survey-r36-nano.py` | Read, without running anything, which of NVIDIA's JetPack 5 and 6 libraries still carry code for the Nano's GPU. This is how CUDA 12.6 and cuDNN 9.3 were found to be worth trying |

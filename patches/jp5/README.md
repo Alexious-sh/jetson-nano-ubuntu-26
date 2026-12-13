@@ -230,6 +230,31 @@ that one line; with it the 5 W and MAXN modes set the same limits as under
 
 ## Build it
 
+### With the Ubuntu dev container
+
+In VS Code, open the repository and choose **Dev Containers: Reopen in
+Container**. The container installs the kernel build dependencies. Keep
+build output in the persistent Linux Docker volume at `/build-cache`, not
+the host-mounted repository. Allow at least 14 GB of free Docker storage.
+
+Build and pack from the repository root:
+
+```bash
+bash scripts/host/build-jp5-kernel.sh /build-cache/jp5
+mkdir -p artifacts/kernel-bundles
+bash scripts/host/pack-jp5-kernel.sh /build-cache/jp5/out artifacts/kernel-bundles
+```
+
+The default build is for the Nano 4GB B01. The packed `.tar.xz` and its
+`.sha256` file are written under the ignored `artifacts/` directory, so they
+can be copied to the Nano from the host.
+
+The dev container requests `linux/amd64` to match the tested build host.
+Docker Desktop on Apple Silicon can emulate this architecture and may build
+more slowly.
+
+### Without a dev container
+
 On an x86-64 Ubuntu PC, as an ordinary user:
 
 ```bash
