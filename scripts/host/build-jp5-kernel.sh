@@ -47,8 +47,6 @@ kernel_url=https://github.com/OE4T/linux-tegra-5.10
 kernel_commit=4bce4d148ef3ff159ab55c127d8761aeaac5cc28 # oe4t-patches-l4t-35.6.0
 dt_url=https://github.com/OE4T/linux-tegra-4.9
 dt_commit=6944a5ce1dae5947ff24ada6b6592d9e3062d38c     # oe4t-patches-l4t-r32.7.6
-wifi_url=https://github.com/Rhizomatica/rtl8821cu
-wifi_commit=8b248e9076d54ff9949b77b9edf7b33415bd0591   # Realtek RTL8811CU/RTL8821CU v5.12.0
 release=5.10.216-tegra
 cross=aarch64-linux-gnu-
 cc=${cross}gcc-13
@@ -67,7 +65,6 @@ if [[ ${#missing[@]} -gt 0 ]]; then
 fi
 src=$work/src/linux-tegra-5.10
 dts=$work/src/linux-tegra-4.9
-wifi=$work/src/rtl8821cu
 kbuild=$work/kbuild
 out=$work/out
 logs=$work/logs
@@ -119,7 +116,6 @@ fetch "$dt_url" "$dt_commit" "$dts" \
     /nvidia/platform/t210/porg/ /nvidia/platform/t210/batuu/ /nvidia/platform/t210/common/ /nvidia/soc/t210/ \
     /nvidia/platform/tegra/common/ /nvidia/soc/tegra/ /nvidia/include/dt-bindings/ \
     /include/dt-bindings/
-fetch "$wifi_url" "$wifi_commit" "$wifi"
 
 printf '== Applying patches\n'
 for patch in "$patches"/0*.patch; do
@@ -153,9 +149,6 @@ make_k -j"$jobs" prepare > "$logs/prepare.log" 2>&1
 [[ $(cat "$kbuild/include/config/kernel.release") == "$release" ]]
 make_k -j"$jobs" Image > "$logs/image.log" 2>&1
 make_k -j"$jobs" modules > "$logs/modules.log" 2>&1
-make_k -j"$jobs" M="$wifi" CONFIG_RTL8821CU=m \
-    KCFLAGS="-Wno-error -fmacro-prefix-map=$wifi/=rtl8821cu/" \
-    modules > "$logs/rtl8821cu.log" 2>&1
 make_k -j"$jobs" scripts_dtc > "$logs/dtc.log" 2>&1
 
 printf '== Installing modules\n'
@@ -163,10 +156,8 @@ rm -rf "$out"
 mkdir -p "$out/modules"
 make_k -s INSTALL_MOD_PATH="$out/modules" INSTALL_MOD_STRIP=1 modules_install \
     > "$logs/modules-install.log" 2>&1
-make_k -s INSTALL_MOD_PATH="$out/modules" INSTALL_MOD_STRIP=1 M="$wifi" CONFIG_RTL8821CU=m \
-    modules_install >> "$logs/modules-install.log" 2>&1
 rm -f "$out/modules/lib/modules/$release/build" "$out/modules/lib/modules/$release/source"
-for module in nvgpu nvmap r8168 r8188eu 8821cu; do
+for module in nvgpu nvmap r8168 r8188eu; do
     path=$(find "$out/modules/lib/modules/$release" -name "$module.ko")
     [[ -n $path ]]
 done
@@ -275,7 +266,6 @@ done
     done
     printf 'kernel=%s %s\n' "$kernel_url" "$kernel_commit"
     printf 'device_tree=%s %s\n' "$dt_url" "$dt_commit"
-    printf 'rtl8821cu=%s %s\n' "$wifi_url" "$wifi_commit"
     printf 'patches:\n'
     (cd "$patches" && sha256sum 0*.patch *.dts kernel-config.fragment)
     printf 'compiler: %s\n' "$("$cc" --version | head -n 1)"

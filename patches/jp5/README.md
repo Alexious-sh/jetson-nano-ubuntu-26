@@ -251,6 +251,10 @@ mkdir -p artifacts/kernel-bundles
 bash scripts/host/pack-jp5-kernel.sh /build-cache/jp5/out artifacts/kernel-bundles
 ```
 
+Optionally run `bash scripts/host/build-jp5-rtl8821cu.sh /build-cache/jp5`
+before `pack-jp5-kernel.sh` to include the out-of-tree Realtek
+RTL8811CU/RTL8821CU USB Wi-Fi module (`8821cu.ko`).
+
 The packed `.tar.xz` and its `.sha256` file are written under the ignored `artifacts/` directory, so
 they can be copied to the Nano from the host.
 
