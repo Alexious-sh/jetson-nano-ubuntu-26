@@ -9,8 +9,8 @@
 #
 # Run as root on a Nano running this project's Ubuntu 26.04, with
 # nano-u26-kernel-once next to this script. It was written for and tested on
-# the project's own B01 card. It also accepts the 2GB Nano compatible, which
-# has not been tested on hardware. IMAGE is a kernel Image from
+# the project's own B01 card, and also accepts the tested 2GB Nano compatible.
+# IMAGE is a kernel Image from
 # build-jp5-kernel.sh with the running release (5.10.216-tegra), so the
 # installed modules and initrd stay as they are; SHA256 is its hash from the
 # build's output. Arming copies IMAGE into /boot next to the

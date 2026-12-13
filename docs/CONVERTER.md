@@ -110,10 +110,10 @@ a working fallback: putting it back is the recovery.
 It refuses to start unless all of these hold:
 
 - the board is either the tested Nano 4GB B01 SD developer kit
-  (`nvidia,p3449-0000-b00+p3448-0000-b00`) or the untested Nano 2GB
-  (`nvidia,p3542-0000+p3448-0003`). The converter detects the compatible
-  and requires the matching kernel device tree;
-  `build-jp5-kernel.sh` builds both boards' trees in every run. The A02 carrier and eMMC module remain unsupported;
+  (`nvidia,p3449-0000-b00+p3448-0000-b00`) or the tested Nano 2GB SD
+  developer kit (`nvidia,p3542-0000+p3448-0003`). The converter detects the
+  compatible and requires the matching kernel device tree;
+  `build-jp5-kernel.sh` builds both boards' trees in every run. The untested 4GB A02 carrier and eMMC module remain unsupported;
 - the running system is L4T R32.7.6 (JetPack 4.6.6), including NVIDIA's
   bootloader package, so the board's boot firmware matches what was tested;
 - it runs as root, booted from the SD card (`mmcblk0`), with internet
@@ -442,10 +442,11 @@ before the Vulkan check.
 - **The kernel release.** The converter downloads the kernel from a release
   of this repository, with its SHA-256 pinned in the converter. Until that
   release is published it needs `--kernel DIR`.
-- **The Nano 2GB on hardware.** A device-tree profile is now built from
-  NVIDIA's R32.7.6 P3542/P3448-0003 description and selected by compatible,
-  but it has not been booted or measured on a real 2GB board. The A02 carrier
-  and eMMC module remain unsupported.
+- **The Nano 2GB converter run and 4GB A02 carrier.** The 2GB device tree
+  (`nvidia,p3542-0000+p3448-0003`) has been booted and verified on real 2GB
+  hardware via the ready-made image (`2026-12-12`), though the in-place
+  converter has not yet been run on a 2GB card. The 4GB A02 carrier and
+  eMMC module remain untested and unsupported.
 - **A ready-made image.** Planned as a later step, built by the same code,
   and not made yet. Publishing one would redistribute Ubuntu's and NVIDIA's
   files, which their terms would have to allow; the converter avoids that

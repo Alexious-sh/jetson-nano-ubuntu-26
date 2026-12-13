@@ -861,7 +861,7 @@ def main():
 
         variant('2GB Nano profile selected', lambda r: write(r, '/proc/device-tree/compatible',
                 b'nvidia,p3542-0000+p3448-0003\0nvidia,jetson-nano-2gb\0nvidia,jetson-nano\0nvidia,tegra210\0'),
-                0, ['CHECK board    PASS', 'using Jetson Nano 2GB (not tested on hardware) device tree',
+                0, ['CHECK board    PASS', 'using Jetson Nano 2GB device tree',
                     'CHECK kernel   SKIP  dry run without --kernel', 'NANO26_CHECKS=PASS'])
         variant('unsupported Nano compatible refused', lambda r: write(r, '/proc/device-tree/compatible',
                 b'nvidia,p3541-0000+p3448-0003\0nvidia,jetson-nano-2gb\0nvidia,tegra210\0'), 1,

@@ -18,8 +18,9 @@ or with a second card in a USB card reader:
 
 Checks, each a line, then NANO26_CHECKS=PASS or FAIL:
   root       running as root (the source card's table needs it);
-  board      a Nano 4GB SD developer kit on the B01 carrier, the only board
-             this project has tested (device tree compatible);
+  board      a Nano 4GB SD developer kit on the B01 carrier or a Nano 2GB SD
+             developer kit, the boards this project has tested (device tree
+             compatible);
   l4t        L4T R32.7.6 (JetPack 4.6.6), with NVIDIA's bootloader package
              at 32.7.6, so the board's boot firmware is the one tested;
   boot       the running system's root is the SD card's APP (mmcblk0p1);
@@ -32,7 +33,7 @@ Checks, each a line, then NANO26_CHECKS=PASS or FAIL:
              size; by default all the free space up to IMAGE_WORK_MAX);
   kernel     the 5.10 kernel folder (--kernel; build-jp5-kernel.sh's out/):
              every file matches its SHA256SUMS, Image is KERNEL_RELEASE, and
-             the Nano B01 device tree and the modules with nvgpu are there.
+             the matching board device tree and the modules with nvgpu are there.
              Without --kernel, once KERNEL_BUNDLE_SHA256 is pinned, the
              published download, fetched when writing, checked against that
              SHA-256, unpacked in /var/tmp and checked the same way; until
@@ -145,7 +146,7 @@ COMPATIBLE = 'nvidia,p3449-0000-b00+p3448-0000-b00'
 COMPATIBLE_2GB = 'nvidia,p3542-0000+p3448-0003'
 BOARDS = {
     COMPATIBLE: ('Jetson Nano 4GB B01', 'tegra210-p3448-0000-p3449-0000-b00-r35.dtb', COMPATIBLE),
-    COMPATIBLE_2GB: ('Jetson Nano 2GB (not tested on hardware)',
+    COMPATIBLE_2GB: ('Jetson Nano 2GB',
                      'tegra210-p3448-0003-p3542-0000-r35.dtb', COMPATIBLE_2GB),
 }
 L4T_RELEASE = ('32', '7.6')

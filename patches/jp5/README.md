@@ -204,7 +204,8 @@ pinmux, GPIO and USB power setup. The changes that mattered most:
 
 The second file, `...-gpu-smmu.dts`, is a variant that also puts the GPU
 behind the IOMMU. It was a fallback that was never needed. The 2GB device
-tree is available but has not been booted on a real Nano 2GB.
+tree (`tegra210-p3448-0003-p3542-0000-r35.dts`) has been booted and verified
+on a real Nano 2GB (`2026-12-12`).
 
 ## The config fragment
 
@@ -262,8 +263,9 @@ is packed.
 - The DisplayPort output, CSI cameras and audio are still switched off in
   the device tree, and the 40-pin header is untested. The main
   [README](../../README.md) keeps the current list.
-- The 4GB B01 tree and kernel were tested on one Nano. The 2GB tree builds
-  from NVIDIA's board description but remains untested on hardware.
+- The 4GB B01 tree and kernel were tested on one Nano (2026-12-01), and the
+  2GB tree and kernel were booted and verified on a real Nano 2GB (2026-12-12).
+  The 4GB A02 carrier remains untested.
 
 Everything in this folder is GPL-2.0-only, like the kernel it changes
 ([LICENSE](../LICENSE)).
