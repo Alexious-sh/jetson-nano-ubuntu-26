@@ -135,6 +135,9 @@
 &{/host1x/i2c@546c0000} { status = "disabled"; };
 &{/mipical} { status = "disabled"; };
 &{/camera-pcl} { status = "disabled"; };
+#ifndef NANO26_2GB
+&{/cam_i2cmux} { status = "disabled"; };
+#endif
 &{/tegra-camera-platform} { status = "disabled"; };
 &{/host1x/vic} { status = "disabled"; };
 &{/host1x/tsec} { status = "disabled"; };
