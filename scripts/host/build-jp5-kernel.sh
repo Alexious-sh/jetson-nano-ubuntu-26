@@ -6,8 +6,8 @@
 #
 # WORK_DIR defaults to artifacts/jp5 in this repository. Sources are fetched at
 # pinned commits, patched with patches/jp5, and the result goes to
-# WORK_DIR/out with SHA256SUMS. Needs about 14 GB free on a Linux filesystem
-# and the GCC 13 compilers the patches were validated with:
+# WORK_DIR/out with SHA256SUMS. Needs about 14 GB free on a case-sensitive
+# Linux filesystem and the GCC 13 compilers the patches were validated with:
 #   sudo apt install gcc-13-aarch64-linux-gnu binutils-aarch64-linux-gnu gcc-13 \
 #     make bc bison flex libssl-dev kmod git python3
 # Runs as the ordinary user; touches nothing outside WORK_DIR.
@@ -87,9 +87,19 @@ mkdir -p "$work/src" "$logs"
 export LC_ALL=C
 case $(stat -f -c %T "$work") in
     msdos | vfat | exfat | fuseblk | ntfs*)
-        printf 'WORK_DIR must be on a Linux filesystem (symlinks, case, modes)\n' >&2
+        printf 'WORK_DIR must be on a case-sensitive Linux filesystem (symlinks, case, modes)\n' >&2
         exit 3 ;;
 esac
+case_probe=$(mktemp -d "$work/.case-sensitive.XXXXXX")
+touch "$case_probe/CaseTest"
+if [[ -e $case_probe/casetest ]]; then
+    rm "$case_probe/CaseTest"
+    rmdir "$case_probe"
+    printf 'WORK_DIR is case-insensitive; use a case-sensitive Linux filesystem (for example, ext4)\n' >&2
+    exit 3
+fi
+rm "$case_probe/CaseTest"
+rmdir "$case_probe"
 if [[ $(df -B1 --output=avail "$work" | tail -n 1) -lt 15000000000 && ! -d $work/kbuild ]]; then
     printf 'WORK_DIR needs about 14 GB free; pass a roomier directory\n' >&2
     exit 3
@@ -98,15 +108,16 @@ fi
 fetch() { # URL COMMIT DIR [SPARSE_PATH...]
     local url=$1 commit=$2 dir=$3
     shift 3
+    printf 'Fetching %s at %s\n' "$url" "$commit"
     if [[ ! -d $dir/.git ]]; then
         git init -q "$dir"
         git -C "$dir" remote add origin "$url"
     fi
     if [[ $# -gt 0 ]]; then
         git -C "$dir" sparse-checkout set --no-cone "$@"
-        git -C "$dir" fetch -q --depth 1 --filter=blob:none origin "$commit"
+        git -C "$dir" fetch --progress --depth 1 --filter=blob:none origin "$commit"
     else
-        git -C "$dir" fetch -q --depth 1 origin "$commit"
+        git -C "$dir" fetch --progress --depth 1 origin "$commit"
     fi
     git -C "$dir" checkout -q --force --detach FETCH_HEAD
     git -C "$dir" reset -q --hard
