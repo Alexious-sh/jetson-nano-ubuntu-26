@@ -239,6 +239,10 @@ bash scripts/host/build-jp5-kernel.sh                  # into artifacts/jp5, abo
 bash scripts/host/pack-jp5-kernel.sh artifacts/jp5/out DEST_DIR
 ```
 
+Optionally run `bash scripts/host/build-jp5-rtl8821cu.sh artifacts/jp5`
+before packing to include the out-of-tree Realtek RTL8811CU/RTL8821CU USB
+Wi-Fi module (`8821cu.ko`).
+
 [build-jp5-kernel.sh](../../scripts/host/build-jp5-kernel.sh) fetches the
 two source trees at pinned commits (the kernel above, and NVIDIA's R32.7.6
 device tree sources from [OE4T's 4.9 mirror](https://github.com/OE4T/linux-tegra-4.9)
